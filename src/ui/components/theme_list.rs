@@ -1,71 +1,71 @@
+use crate::app::{App, View};
 use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
-    widgets::{Block, Borders, List, ListItem, ListState, Paragraph},
+    widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap},
     Frame,
 };
 
-pub(crate) fn draw_list(frame: &mut Frame, app: &crate::app::App, area: Rect) {
-    // show spinner while loading
-    if app.loading || app.refreshing {
-        let spinner_frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-        let frame_idx = (app.immersive_state.imm_cursor_tick as usize / 3) % spinner_frames.len();
-        let spinner = spinner_frames[frame_idx];
-        let label = if app.refreshing {
-            "refreshing..."
+pub(crate) fn draw_list(frame: &mut Frame, app: &App, area: Rect) {
+    let visible = app.visible_themes();
+    let total = visible.len();
+    let title = match app.theme_state.view {
+        View::All => format!(" themes ({total}) "),
+        View::Favourites => format!(" favs ({total}) "),
+        View::Recent => format!(" recent ({total}) "),
+    };
+    let block = Block::default().borders(Borders::ALL).title(title);
+    if total == 0 {
+        let message = if app.refresh.is_some() && app.theme_state.themes.is_empty() {
+            "Loading themes…"
+        } else if !app.search_state.search_query.is_empty() {
+            "No matching themes"
         } else {
-            "loading themes..."
+            match app.theme_state.view {
+                View::All => "No themes. Press r to retry.",
+                View::Recent => "No recent themes",
+                View::Favourites => "No favourites",
+            }
         };
-
-        let block = Block::default().borders(Borders::ALL).title(" themes ");
-        let inner = block.inner(area);
-        frame.render_widget(block, area);
         frame.render_widget(
-            Paragraph::new(format!("\n  {spinner} {label}"))
-                .style(Style::default().fg(Color::Yellow)),
-            inner,
+            Paragraph::new(message)
+                .wrap(Wrap { trim: true })
+                .block(block),
+            area,
         );
         return;
     }
-
-    let visible = app.visible_themes();
-    let total = visible.len();
-
-    let items: Vec<ListItem> = visible
-        .iter()
-        .map(|t| {
-            let star = if app.theme_state.favourites.contains(&t.name) {
-                "★"
-            } else {
-                " "
-            };
-            let applied = match &app.theme_state.last_applied {
-                Some(name) if name == &t.name => "✓ ",
-                _ => "  ",
-            };
-            ListItem::new(format!("{star}{applied}{}", t.name))
-        })
-        .collect();
-
-    let title = if app.theme_state.show_favs {
-        format!(" favs ({total}) ")
-    } else if app.theme_state.show_recent {
-        format!(" recent ({total}) ")
-    } else {
-        format!(" themes ({total}) ")
-    };
-
-    let list = List::new(items)
-        .block(Block::default().borders(Borders::ALL).title(title))
-        .highlight_style(
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Green)
-                .add_modifier(Modifier::BOLD),
-        )
-        .highlight_symbol("▶ ");
-
-    let mut state = ListState::default();
-    state.select(if total > 0 { Some(app.theme_state.selected) } else { None });
+    let list = List::new(visible.map(|t| {
+        let star = if app.config.favourites.contains(&t.name) {
+            "★"
+        } else {
+            " "
+        };
+        let applied = if app.theme_state.active.as_ref() == Some(&t.id()) {
+            "✓ "
+        } else {
+            "  "
+        };
+        let unavailable = app.offline && !app.local_themes.contains(&t.id());
+        let row = ListItem::new(format!(
+            "{star}{applied}{}{}",
+            t.name,
+            if unavailable { " · online" } else { "" }
+        ));
+        if unavailable {
+            row.style(Style::default().fg(Color::Gray))
+        } else {
+            row
+        }
+    }))
+    .block(block)
+    .highlight_style(
+        Style::default()
+            .fg(Color::Black)
+            .bg(Color::Green)
+            .add_modifier(Modifier::BOLD),
+    )
+    .highlight_symbol("▶ ");
+    let mut state = ListState::default().with_selected(app.theme_state.selected);
     frame.render_stateful_widget(list, area, &mut state);
 }

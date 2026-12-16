@@ -1,169 +1,241 @@
-use crate::core::themes::Theme;
+use super::App;
+use crate::core::themes::{Theme, ThemeId};
 use crate::search::FuzzySearch;
 use rand::Rng;
-use std::collections::HashSet;
+use std::collections::HashMap;
 
-use super::PREVIEW_DEBOUNCE;
-
-pub struct ThemeState {
-    pub themes: Vec<Theme>,
-    pub filtered: Vec<usize>,
-    pub selected: usize,
-    pub favourites: HashSet<String>,
-    pub show_favs: bool,
-    pub show_recent: bool,
-    pub last_applied: Option<String>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum View {
+    #[default]
+    All,
+    Favourites,
+    Recent,
 }
 
-impl super::App {
+#[derive(Default)]
+pub struct ThemeState {
+    pub themes: Vec<Theme>,
+    lookup: HashMap<String, usize>,
+    pub(crate) visible: Vec<usize>,
+    pub selected: Option<usize>,
+    pub view: View,
+    recent_order: Vec<String>,
+    pub active: Option<ThemeId>,
+}
+
+impl App {
     pub fn selected_theme(&self) -> Option<&Theme> {
-        self.visible_themes()
-            .get(self.theme_state.selected)
-            .copied()
+        let index = *self.theme_state.visible.get(self.theme_state.selected?)?;
+        self.theme_state.themes.get(index)
     }
 
-    pub fn visible_themes(&self) -> Vec<&Theme> {
+    pub fn visible_themes(&self) -> impl ExactSizeIterator<Item = &Theme> {
         self.theme_state
-            .filtered
+            .visible
             .iter()
-            .filter_map(|&i| self.theme_state.themes.get(i))
-            .filter(|t| {
-                if self.theme_state.show_favs {
-                    self.theme_state.favourites.contains(&t.name)
-                } else if self.theme_state.show_recent {
-                    self.config.recent.contains(&t.name)
-                } else {
-                    true
+            .map(|&index| &self.theme_state.themes[index])
+    }
+
+    pub fn replace_catalogue(&mut self, list: Vec<Theme>) {
+        let previous = self.selected_theme().map(Theme::id);
+        self.search_state.fuzzy =
+            FuzzySearch::new(list.iter().map(|theme| theme.name.clone()).collect());
+        self.theme_state.lookup = list
+            .iter()
+            .enumerate()
+            .map(|(i, theme)| (theme.name.clone(), i))
+            .collect();
+        self.theme_state.themes = list;
+        let preferred = previous.as_ref().or(self.theme_state.active.as_ref());
+        let before = previous.clone();
+        self.rebuild_visible(preferred.cloned(), previous, false);
+        if !self.is_immersive() && before != self.selected_theme().map(Theme::id) {
+            self.schedule_preview(false, false);
+        }
+    }
+
+    fn rebuild_visible(
+        &mut self,
+        preferred: Option<ThemeId>,
+        previous: Option<ThemeId>,
+        query_changed: bool,
+    ) {
+        let state = &mut self.theme_state;
+        let query = &self.search_state.search_query;
+        let indices: Vec<usize> = if query.is_empty() && state.view == View::All {
+            (0..state.themes.len()).collect()
+        } else {
+            let names = if query.is_empty() && state.view == View::Recent {
+                state.recent_order.clone()
+            } else {
+                self.search_state.fuzzy.query(query)
+            };
+            names
+                .iter()
+                .filter_map(|name| state.lookup.get(name).copied())
+                .collect()
+        };
+        state.visible = indices
+            .into_iter()
+            .filter(|&index| {
+                let name = &state.themes[index].name;
+                match state.view {
+                    View::All => true,
+                    View::Favourites => self.config.favourites.contains(name),
+                    View::Recent => state.recent_order.contains(name),
                 }
             })
-            .collect()
+            .collect();
+        state.selected = if state.visible.is_empty() {
+            None
+        } else if query_changed {
+            Some(0)
+        } else {
+            preferred
+                .and_then(|id| {
+                    state
+                        .visible
+                        .iter()
+                        .position(|&i| state.themes[i].id() == id)
+                })
+                .or_else(|| Some(state.selected.unwrap_or(0).min(state.visible.len() - 1)))
+        };
+        if previous != self.selected_theme().map(Theme::id) {
+            self.selection_changed();
+        }
     }
 
-    pub fn move_up(&mut self) {
-        if self.theme_state.selected > 0 {
-            self.theme_state.selected -= 1;
-        }
-        self.preview_state.scroll_offset = 0;
-        self.preview_state.preview_timer = PREVIEW_DEBOUNCE;
+    pub fn apply_search(&mut self, query: String) {
+        let previous = self.selected_theme().map(Theme::id);
+        self.search_state.search_query = query;
+        self.rebuild_visible(None, previous, true);
     }
 
-    pub fn move_down(&mut self) {
-        if self.theme_state.selected + 1 < self.visible_themes().len() {
-            self.theme_state.selected += 1;
+    pub fn select_initial_active(&mut self) {
+        if let Some(active) = &self.theme_state.active {
+            let row = self
+                .visible_themes()
+                .position(|theme| theme.id() == *active);
+            if let Some(row) = row {
+                self.select(row);
+                self.schedule_preview(false, false);
+            }
         }
-        self.preview_state.scroll_offset = 0;
-        self.preview_state.preview_timer = PREVIEW_DEBOUNCE;
+    }
+
+    pub fn toggle_view(&mut self, view: View) {
+        let previous = self.selected_theme().map(Theme::id);
+        self.theme_state.view = if self.theme_state.view == view {
+            View::All
+        } else {
+            view
+        };
+        if self.theme_state.view == View::Recent {
+            self.theme_state
+                .recent_order
+                .clone_from(&self.config.recent);
+        }
+        self.rebuild_visible(previous.clone(), previous, false);
+    }
+
+    fn select(&mut self, index: usize) {
+        if self.theme_state.visible.is_empty() {
+            return;
+        }
+        let current = Some(index.min(self.theme_state.visible.len() - 1));
+        if current != self.theme_state.selected {
+            self.theme_state.selected = current;
+            self.selection_changed();
+        }
+    }
+
+    pub fn move_by(&mut self, offset: isize) {
+        self.select(
+            self.theme_state
+                .selected
+                .unwrap_or(0)
+                .saturating_add_signed(offset),
+        );
     }
 
     pub fn move_top(&mut self) {
-        self.theme_state.selected = 0;
-        self.preview_state.scroll_offset = 0;
-        self.preview_state.preview_timer = PREVIEW_DEBOUNCE;
+        self.select(0);
     }
-
     pub fn move_bottom(&mut self) {
-        let len = self.visible_themes().len();
-        if len > 0 {
-            self.theme_state.selected = len - 1;
-        }
-        self.preview_state.scroll_offset = 0;
-        self.preview_state.preview_timer = PREVIEW_DEBOUNCE;
-    }
-
-    pub fn page_up(&mut self) {
-        self.theme_state.selected = self.theme_state.selected.saturating_sub(10);
-        self.preview_state.scroll_offset = 0;
-        self.preview_state.preview_timer = PREVIEW_DEBOUNCE;
-    }
-
-    pub fn page_down(&mut self) {
-        let max = self.visible_themes().len().saturating_sub(1);
-        self.theme_state.selected = (self.theme_state.selected + 10).min(max);
-        self.preview_state.scroll_offset = 0;
-        self.preview_state.preview_timer = PREVIEW_DEBOUNCE;
+        self.select(usize::MAX);
     }
 
     pub fn toggle_favourite(&mut self) {
-        if let Some(t) = self.selected_theme() {
-            let name = t.name.clone();
-            if self.theme_state.favourites.contains(&name) {
-                self.theme_state.favourites.remove(&name);
-            } else {
-                self.theme_state.favourites.insert(name);
-            }
+        let Some(theme) = self.selected_theme() else {
+            return;
+        };
+        let previous = Some(theme.id());
+        let name = theme.name.clone();
+        if !self.config.favourites.remove(&name) {
+            self.config.favourites.insert(name);
         }
         self.save_config();
+        self.rebuild_visible(previous.clone(), previous, false);
     }
 
     pub fn random_theme(&mut self) {
-        let len = self.visible_themes().len();
-        if len == 0 {
-            return;
-        }
-        self.theme_state.selected = rand::rng().random_range(0..len);
-        self.preview_state.scroll_offset = 0;
-        self.preview_state.preview_timer = PREVIEW_DEBOUNCE;
-    }
-
-    pub fn init_themes(&mut self, list: Vec<Theme>) {
-        let theme_names: Vec<String> = list.iter().map(|t| t.name.clone()).collect();
-        self.search_state.fuzzy = FuzzySearch::new(theme_names);
-        self.theme_state.filtered = (0..list.len()).collect();
-        self.theme_state.themes = list;
-        self.loading = false;
-
-        if let Some(name) = &self.theme_state.last_applied.clone() {
-            if let Some(pos) = self.theme_state.themes.iter().position(|t| &t.name == name) {
-                self.theme_state.selected = pos;
-            }
+        if !self.theme_state.visible.is_empty() {
+            self.select(rand::rng().random_range(0..self.theme_state.visible.len()));
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::App;
-    use crate::core::themes::Theme;
-    use std::path::PathBuf;
-
-    /// Delegate to the shared helper in app/mod.rs
-    fn dummy_themes() -> Vec<Theme> {
-        super::super::dummy_themes()
-    }
+    use super::*;
+    use crate::app::{dummy_themes, fixture_app};
 
     #[tokio::test]
-    async fn test_toggle_favourite_adds_and_removes() {
-        let mut app = App::new(dummy_themes(), PathBuf::from("/tmp"));
-        app.theme_state.selected = 0;
-
+    async fn removing_last_favourite_clamps_and_refresh_reapplies_query() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = fixture_app(&root, dummy_themes(), Default::default());
+        app.config
+            .favourites
+            .extend(["catppuccin".into(), "tokyo-night".into()]);
+        app.toggle_view(View::Favourites);
+        app.move_bottom();
         app.toggle_favourite();
-        assert!(
-            app.theme_state.favourites.contains("catppuccin"),
-            "expected catppuccin in favourites after first toggle"
-        );
+        assert_eq!(app.selected_theme().unwrap().name, "catppuccin");
+        app.apply_search("tokyo-night".into());
+        assert!(app.selected_theme().is_none());
+        app.replace_catalogue(dummy_themes());
+        assert!(app.selected_theme().is_none());
+        app.random_theme();
+        assert!(app.theme_state.selected.is_none());
+        app.toggle_view(View::Favourites);
+        assert_eq!(app.selected_theme().unwrap().name, "tokyo-night");
+    }
 
+    #[tokio::test]
+    async fn preferences_fixture_preserves_an_unrelated_config() {
+        let root = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let sentinel = other.path().join("config.toml");
+        std::fs::write(&sentinel, "zoom_factor = 2.5\n").unwrap();
+        let mut config = crate::core::config::Config::default();
+        config.favourites.insert("existing".into());
+        config.zoom_factor = 1.25;
+        config.recent.push("earlier".into());
+        config.last_applied = Some("previous".into());
+        let mut app = fixture_app(&root, dummy_themes(), config.clone());
         app.toggle_favourite();
-        assert!(
-            !app.theme_state.favourites.contains("catppuccin"),
-            "expected catppuccin removed from favourites after second toggle"
+        app.change_zoom(0.25);
+        app.config.push_recent("catppuccin");
+        app.save_config();
+        app.flush_config(true);
+        let actual = crate::core::config::Config::load(&root.path().join("config.toml")).unwrap();
+        config.favourites.insert("catppuccin".into());
+        config.zoom_factor = 1.5;
+        config.recent.insert(0, "catppuccin".into());
+        assert_eq!(actual, config);
+        assert_eq!(
+            std::fs::read_to_string(sentinel).unwrap(),
+            "zoom_factor = 2.5\n"
         );
-    }
-
-    #[tokio::test]
-    async fn test_move_up_at_top_clamps() {
-        let mut app = App::new(dummy_themes(), PathBuf::from("/tmp"));
-        app.theme_state.selected = 0;
-        app.move_up();
-        assert_eq!(app.theme_state.selected, 0, "move_up at index 0 should stay at 0");
-    }
-
-    #[tokio::test]
-    async fn test_visible_themes_favs_filter() {
-        let mut app = App::new(dummy_themes(), PathBuf::from("/tmp"));
-        app.theme_state.favourites.insert("catppuccin".into());
-        app.theme_state.show_favs = true;
-        let visible = app.visible_themes();
-        assert_eq!(visible.len(), 1, "only the favourite should be visible");
-        assert_eq!(visible[0].name, "catppuccin");
     }
 }

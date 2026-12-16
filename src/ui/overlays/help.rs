@@ -1,16 +1,10 @@
-use crate::ui::utilities::layout::centered_rect;
 use ratatui::{
-    layout::Rect,
     style::{Color, Modifier, Style},
-    text::{Line, Span},
-    widgets::{Block, Borders, Clear, Paragraph, Wrap},
+    text::{Line, Span, Text},
     Frame,
 };
 
-pub(crate) fn draw_help(frame: &mut Frame, area: Rect) {
-    let popup = centered_rect(52, 80, area);
-    frame.render_widget(Clear, popup);
-
+pub(crate) fn draw_help(frame: &mut Frame, scroll: &mut u16) {
     let lines = vec![
         Line::from(Span::styled(
             " posh-tui — keybindings",
@@ -40,7 +34,7 @@ pub(crate) fn draw_help(frame: &mut Frame, area: Rect) {
         ]),
         Line::from(vec![
             Span::styled(" Enter      ", Style::default().fg(Color::Green)),
-            Span::raw("apply theme to shell"),
+            Span::raw("review and apply theme"),
         ]),
         Line::from(vec![
             Span::styled(" e          ", Style::default().fg(Color::Cyan)),
@@ -48,7 +42,7 @@ pub(crate) fn draw_help(frame: &mut Frame, area: Rect) {
         ]),
         Line::from(vec![
             Span::styled(" u          ", Style::default().fg(Color::Red)),
-            Span::raw("undo last apply"),
+            Span::raw("review undo"),
         ]),
         Line::from(vec![
             Span::styled(" U          ", Style::default().fg(Color::Red)),
@@ -111,10 +105,11 @@ pub(crate) fn draw_help(frame: &mut Frame, area: Rect) {
         ]),
     ];
 
-    frame.render_widget(
-        Paragraph::new(lines)
-            .block(Block::default().borders(Borders::ALL).title(" help "))
-            .wrap(Wrap { trim: false }),
-        popup,
+    super::dialog(
+        frame,
+        " Help ",
+        Text::from(lines),
+        " Esc: close   ↑↓: scroll",
+        scroll,
     );
 }

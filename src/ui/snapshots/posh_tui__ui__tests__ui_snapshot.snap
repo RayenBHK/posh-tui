@@ -6,7 +6,7 @@ expression: content
 │ type / to search...                                                          │
 └──────────────────────────────────────────────────────────────────────────────┘
 ┌ themes (2) ────────┐┌ preview — theme1 ──────────────────────────────────────┐
-│▶    theme1         ││  press Space to preview  ·  p for immersive mode       │
+│▶    theme1         ││  Space: preview  ·  p: immersive                       │
 │     theme2         ││                                                        │
 │                    ││                                                        │
 │                    ││                                                        │
@@ -25,4 +25,4 @@ expression: content
 │                    ││                                                        │
 │                    ││                                                        │
 └────────────────────┘└────────────────────────────────────────────────────────┘
- Space: preview  p: immersive  Enter: apply  u: undo  U: revert  Ctrl+U: hard re
+ ?: help  q: quit  /: search  Space: preview  p: immersive  Enter: apply

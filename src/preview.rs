@@ -1,87 +1,130 @@
-use crate::core::error::Result;
-use std::path::PathBuf;
-use std::sync::Arc;
-use tokio::sync::{mpsc, Mutex};
+use crate::core::error::{PoshError, Result};
+use std::io;
+use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncReadExt};
 
-#[derive(Debug)]
-pub enum PreviewMsg {
-    Load(PathBuf, u16), // path + terminal width
+async fn bounded(reader: impl AsyncRead + Unpin, max: usize) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    reader.take(max as u64 + 1).read_to_end(&mut bytes).await?;
+    if bytes.len() > max {
+        return Err(io::Error::other("Renderer exceeded the output size limit"));
+    }
+    Ok(bytes)
 }
 
-pub struct PreviewWorker {
-    pub tx: mpsc::Sender<PreviewMsg>,
-    pub output: Arc<Mutex<Option<String>>>,
+pub async fn render(executable: &Path, path: &Path, shell: &str, columns: u16) -> Result<String> {
+    render_with_deadline(executable, path, shell, columns, Duration::from_secs(5)).await
 }
 
-impl PreviewWorker {
-    pub fn spawn() -> Self {
-        let (tx, mut rx) = mpsc::channel::<PreviewMsg>(32);
-        let output = Arc::new(Mutex::new(None::<String>));
-        let output_clone = Arc::clone(&output);
-
-        tokio::spawn(async move {
-            while let Some(msg) = rx.recv().await {
-                let PreviewMsg::Load(path, width) = msg;
-                let result = render_preview(&path, width).await;
-                let mut lock = output_clone.lock().await;
-                // PoshError Display already includes a readable label, so we
-                // just format the error directly — avoids "preview error: Preview error: …"
-                *lock = Some(match result {
-                    Ok(s) => s,
-                    Err(e) => format!("  preview error: {e}"),
-                });
-            }
-        });
-
-        Self { tx, output }
+async fn render_with_deadline(
+    executable: &Path,
+    path: &Path,
+    shell: &str,
+    columns: u16,
+    deadline: Duration,
+) -> Result<String> {
+    let mut child = tokio::process::Command::new(executable)
+        .args(["print", "primary", "--config"])
+        .arg(path)
+        .args(["--shell", shell])
+        .env("TERM", "xterm-256color")
+        .env("COLORTERM", "truecolor")
+        .env("COLUMNS", columns.max(1).to_string())
+        .env("LINES", "10")
+        .env_remove("POSH_SESSION_ID")
+        .env_remove("POSH_THEME")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| io::Error::other("Renderer stdout unavailable"))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| io::Error::other("Renderer stderr unavailable"))?;
+    let result = tokio::time::timeout(deadline, async {
+        tokio::try_join!(
+            child.wait(),
+            bounded(stdout, 256 * 1024),
+            bounded(stderr, 16 * 1024)
+        )
+    })
+    .await;
+    let (status, stdout, stderr) = match result {
+        Ok(Ok(result)) => result,
+        Ok(Err(e)) => {
+            let _ = child.kill().await;
+            return Err(e.into());
+        }
+        Err(_) => {
+            let _ = child.kill().await;
+            return Err(PoshError::Preview("Oh My Posh timed out".into()));
+        }
+    };
+    if !status.success() {
+        let text: String = String::from_utf8_lossy(&stderr)
+            .chars()
+            .filter(|ch| !ch.is_control())
+            .take(500)
+            .collect();
+        return Err(PoshError::Preview(format!(
+            "Oh My Posh exited with {status}: {text}"
+        )));
     }
-
-    pub async fn request(&self, path: PathBuf, width: u16) {
-        let _ = self.tx.send(PreviewMsg::Load(path, width)).await;
+    let text = String::from_utf8_lossy(&stdout)
+        .replace("\\[", "")
+        .replace("\\]", "");
+    if text.trim().is_empty() {
+        return Err(PoshError::Preview(
+            "Oh My Posh returned an empty prompt".into(),
+        ));
     }
-
-    pub async fn take_output(&self) -> Option<String> {
-        let mut lock = self.output.lock().await;
-        lock.take()
-    }
+    Ok(text)
 }
 
-async fn render_preview(path: &PathBuf, width: u16) -> Result<String> {
-    // subtract 2 for the border chars so content fits perfectly inside the pane
-    let cols = width.saturating_sub(2).to_string();
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::{fs, os::unix::fs::PermissionsExt};
 
-    let output = tokio::time::timeout(
-        tokio::time::Duration::from_secs(5),
-        tokio::process::Command::new("oh-my-posh")
-            .args(["print", "primary", "--config"])
-            .arg(path)
-            .arg("--shell")
-            .arg("bash")
-            .env("TERM", "xterm-256color")
-            .env("COLORTERM", "truecolor")
-            .env("COLUMNS", &cols)
-            .env("LINES", "10")
-            // oh-my-posh caches the active config path in /tmp/bash.<POSH_SESSION_ID>.omp.cache.
-            // When posh-tui inherits the parent shell's session ID, every `print primary --config X`
-            // call silently uses the cached path (the last applied theme) instead of X.
-            // Clearing the session ID forces a fresh session with no config cache.
-            .env_remove("POSH_SESSION_ID")
-            // Also clear POSH_THEME in case the parent shell has it exported — it would
-            // override --config in some oh-my-posh versions.
-            .env_remove("POSH_THEME")
-            .output(),
-    )
-    .await
-    .map_err(|_| crate::core::error::PoshError::Preview("oh-my-posh timed out after 5s".into()))?
-    ?;
-
-    let raw = String::from_utf8_lossy(&output.stdout).to_string();
-
-    if raw.trim().is_empty() {
-        return Ok("  (empty output — try another theme)".to_string());
+    #[tokio::test]
+    async fn classifies_timeout_exit_and_plain_error_like_prompt() {
+        let root = tempfile::tempdir().unwrap();
+        let executable = root.path().join("renderer");
+        let write = |script: &str| {
+            fs::write(&executable, script).unwrap();
+            fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        };
+        write("#!/bin/sh\nprintf 'preview error: valid output'\n");
+        assert_eq!(
+            render(&executable, Path::new("theme"), "bash", 40)
+                .await
+                .unwrap(),
+            "preview error: valid output"
+        );
+        write("#!/bin/sh\nprintf 'bad config' >&2\nexit 2\n");
+        assert!(render(&executable, Path::new("theme"), "bash", 40)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("bad config"));
+        write("#!/bin/sh\nexec sleep 5\n");
+        assert!(render_with_deadline(
+            &executable,
+            Path::new("theme"),
+            "bash",
+            40,
+            Duration::from_millis(30)
+        )
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("timed out"));
     }
-
-    let cleaned = raw.replace("\\[", "").replace("\\]", "");
-
-    Ok(cleaned)
 }

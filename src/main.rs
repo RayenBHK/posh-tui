@@ -3,33 +3,23 @@ mod core;
 mod input;
 mod preview;
 mod search;
+mod terminal;
 mod ui;
 
-use app::{App, Mode};
+use app::{App, AppPaths, Mode, Review};
 use clap::{CommandFactory, Parser};
 use clap_complete::{generate, Shell as CompletionShell};
-use crossterm::{
-    event::{
-        self, DisableMouseCapture, EnableMouseCapture, Event,
-    },
-    execute,
-    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
-};
+use core::config::Config;
+use core::shell::Shell;
+use core::themes::ThemeClient;
+use crossterm::event::{self, Event};
 use ratatui::{backend::CrosstermBackend, Terminal};
 use std::{io, path::PathBuf, time::Duration};
-use tokio::sync::mpsc;
-
-#[derive(Debug)]
-pub enum AppEvent {
-    ThemesLoaded(Vec<crate::core::themes::Theme>),
-    ThemeLoadError(String),
-}
-
 
 #[derive(Parser, Debug)]
 #[command(name = "posh-tui", author, version, about, long_about = None)]
 pub struct Cli {
-    /// Skip applying the theme for testing
+    /// Review shell changes without writing persistent files
     #[arg(long)]
     dry_run: bool,
 
@@ -39,129 +29,135 @@ pub struct Cli {
 }
 
 #[tokio::main]
-async fn main() -> crate::core::error::Result<()> {
+async fn main() -> core::error::Result<()> {
     let cli = Cli::parse();
-
     if let Some(shell) = cli.generate_completions {
-        let mut cmd = Cli::command();
-        let bin_name = cmd.get_name().to_string();
-        generate(shell, &mut cmd, bin_name, &mut io::stdout());
+        let mut command = Cli::command();
+        let name = command.get_name().to_string();
+        generate(shell, &mut command, name, &mut io::stdout());
         return Ok(());
     }
 
-    let dry_run = cli.dry_run;
-
-    let cache_dir = dirs_next::cache_dir()
-        .unwrap_or_else(|| PathBuf::from(".cache"))
-        .join("posh-tui")
-        .join("themes");
-    std::fs::create_dir_all(&cache_dir)?;
-
-    // open TUI immediately — don't wait for themes
-    enable_raw_mode()?;
-    let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
-    let backend = CrosstermBackend::new(stdout);
-    let mut term = Terminal::new(backend)?;
-
-    // start fetching themes in background
-    let (event_tx, mut event_rx) = mpsc::channel::<AppEvent>(4);
-    let cache_dir_clone = cache_dir.clone();
-    tokio::spawn(async move {
-        match crate::core::themes::fetch_theme_list().await {
-            Ok(list) => {
-                crate::core::themes::save_theme_list_cache(&list, &cache_dir_clone);
-                let _ = event_tx.send(AppEvent::ThemesLoaded(list)).await;
-            }
-            Err(_) => {
-                // network failed — try cached theme list
-                if let Some(cached) = crate::core::themes::load_cached_theme_list(&cache_dir_clone) {
-                    let _ = event_tx.send(AppEvent::ThemesLoaded(cached)).await;
-                } else {
-                    let _ = event_tx.send(AppEvent::ThemeLoadError(
-                        "failed to fetch themes and no cache available\n\ncheck your internet connection.".into()
-                    )).await;
-                }
-            }
-        }
-    });
-
-    let mut app = App::new(vec![], cache_dir);
-    app.dry_run = dry_run;
-    app.loading = true;
-    app.load_shell_info();
-
-    let res = run_app(&mut term, &mut app, &mut event_rx).await;
-
-    disable_raw_mode()?;
-    execute!(
-        term.backend_mut(),
-        LeaveAlternateScreen,
-        DisableMouseCapture
-    )?;
-    term.show_cursor()?;
-
-    if let Err(e) = res {
-        eprintln!("Error: {e}");
+    let config_path = Config::config_path();
+    let (config, error) = match &config_path {
+        Ok(path) => app::load_config(path),
+        Err(e) => (Config::default(), Some(e.to_string())),
+    };
+    let paths = AppPaths {
+        config: config_path.unwrap_or_default(),
+        cache: dirs_next::cache_dir()
+            .unwrap_or_else(|| PathBuf::from(".cache"))
+            .join("posh-tui/themes"),
+        data: dirs_next::data_dir()
+            .map(|dir| dir.join("posh-tui"))
+            .unwrap_or_default(),
+    };
+    let detected = Shell::detect();
+    let target = detected
+        .as_ref()
+        .map_err(ToString::to_string)
+        .and_then(|s| s.rc_path().map_err(|e| e.to_string()));
+    let mut app = App::new(
+        paths,
+        config,
+        ThemeClient::production()?,
+        detected.unwrap_or(Shell::Unknown("unconfigured shell".into())),
+        target,
+        cli.dry_run,
+    );
+    if let Some(error) = error {
+        app.disable_config_save(&error);
+        app.show_message(
+            format!(
+                "Preferences are in read-only recovery mode. Fix the file and restart.\n{error}"
+            ),
+            true,
+            Mode::Normal,
+        );
+    }
+    app.initial_catalogue();
+    let mut session = terminal::Session::new();
+    session.enter()?;
+    let mut term = Terminal::new(CrosstermBackend::new(io::stdout()))?;
+    let result = run_app(&mut term, &mut session, &mut app).await;
+    app.cancel_background();
+    app.flush_config(true);
+    let cleanup = session.leave();
+    result?;
+    cleanup?;
+    if let Some(warning) = app.config_warning {
+        eprintln!("{warning}");
     }
     Ok(())
 }
 
 async fn run_app(
     term: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    session: &mut terminal::Session,
     app: &mut App,
-    event_rx: &mut mpsc::Receiver<AppEvent>,
-) -> crate::core::error::Result<()> {
+) -> core::error::Result<()> {
+    let mut start = true;
     loop {
-        // check for background events (theme load completing)
-        if let Ok(evt) = event_rx.try_recv() {
-            match evt {
-                AppEvent::ThemesLoaded(list) => {
-                    app.init_themes(list);
-                }
-                AppEvent::ThemeLoadError(e) => {
-                    app.loading = false;
-                    app.message       = format!("failed to fetch themes: {e}\n\ncheck your internet connection.\npress r to retry.");
-                    app.message_is_err = true;
-                    app.mode = Mode::Message;
+        app.poll_refresh().await;
+        app.poll_review().await;
+        if app.should_quit && !matches!(app.review, Review::Committing { .. }) {
+            return Ok(());
+        }
+        if app.mode == Mode::Normal {
+            if let Some(result) = app.take_editor().await {
+                match result {
+                    Ok(draft) => {
+                        let editor = std::env::var("VISUAL")
+                            .or_else(|_| std::env::var("EDITOR"))
+                            .unwrap_or_else(|_| "nano".into());
+                        let command = draft.command(&editor);
+                        if let Ok(mut command) = command {
+                            app.cancel_preview();
+                            session.leave()?;
+                            let status = command.status();
+                            session.enter()?;
+                            term.clear()?;
+                            match draft.finish(status) {
+                                Ok(()) => app.schedule_preview(true, true),
+                                Err(e) => app.show_message(e.to_string(), true, Mode::Normal),
+                            }
+                        } else if let Err(error) = command {
+                            app.show_message(
+                                format!("{error}. Draft preserved at {}", draft.path.display()),
+                                true,
+                                Mode::Normal,
+                            );
+                        }
+                    }
+                    Err(e) => app.show_message(e.to_string(), true, Mode::Normal),
                 }
             }
         }
-
+        let size = term.size()?;
+        let pane = ui::screens::main_screen::panes(ratatui::layout::Rect::new(
+            0,
+            0,
+            size.width,
+            size.height,
+        ))[1]
+            .width
+            .saturating_sub(2);
+        app.update_dimensions(size.width, pane);
         app.poll_preview().await;
-        app.poll_refresh().await;
         app.tick();
-
-        if app.step_preview_timer() {
-            app.trigger_preview().await;
+        term.draw(|frame| ui::draw(frame, app))?;
+        if start {
+            app.start_refresh();
+            start = false;
         }
-
-        term.draw(|f| ui::draw(f, app))?;
-
         if !event::poll(Duration::from_millis(33))? {
             continue;
         }
-
         match event::read()? {
-            Event::Key(key) => input::handle_key_event(app, key).await,
-            Event::Mouse(mouse_event) => {
-                input::handle_mouse(app, mouse_event);
-            }
-            Event::Resize(_, _) => {
-                term.autoresize()?;
-                if !app.preview_state.preview_output.is_empty() {
-                    app.preview_state.preview_output.clear();
-                    app.trigger_preview().await;
-                }
-            }
+            Event::Key(key) => input::handle_key_event(app, key),
+            Event::Mouse(mouse) => input::handle_mouse(app, mouse),
+            Event::Resize(..) => term.autoresize()?,
             _ => {}
         }
-
-        if app.should_quit {
-            break;
-        }
     }
-    Ok(())
 }
-
-

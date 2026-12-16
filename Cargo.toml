@@ -1,12 +1,13 @@
 [package]
 name = "posh-tui"
-version = "0.4.2"
+version = "0.4.3"
 description = "A terminal UI for browsing, previewing, and applying Oh My Posh themes"
 license = "MIT"
 repository = "https://github.com/RayenBHK/posh-tui"
 keywords = ["tui", "oh-my-posh", "terminal", "theme", "ratatui"]
 categories = ["command-line-utilities"]
 edition = "2021"
+rust-version = "1.89"
 
 [[bin]]
 name = "posh-tui"
@@ -15,7 +16,7 @@ path = "src/main.rs"
 [dependencies]
 clap       = { version = "4.5", features = ["derive"] }
 clap_complete = "4.5"
-ratatui    = "0.29"
+ratatui    = { version = "0.29", features = ["unstable-rendered-line-info"] }
 crossterm  = "0.28"
 tokio      = { version = "1", features = ["full"] }
 reqwest    = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
@@ -28,8 +29,12 @@ ansi-to-tui = "7"
 rand       = "0.9"
 thiserror  = "1"
 
-[dev-dependencies]
 tempfile   = "3.10"
+sha2       = "0.11"
+similar    = "2.7"
+shlex      = "2"
+
+[dev-dependencies]
 wiremock = "0.6.5"
 insta = "1.39"
 

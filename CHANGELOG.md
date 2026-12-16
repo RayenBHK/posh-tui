@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.3]
+
+### Fixed
+- The installer selects the published platform asset and verifies its SHA-256 before replacing an existing installation.
+- Apply and revert review the exact shell edits, reject damaged marker blocks, and detect changes made after review.
+- Undo can restore an absent file and offers to preserve unrelated changes made after apply.
+- Invalid downloads and malformed preferences are preserved safely without replacing usable data.
+- Cached themes stay usable during refresh. A failed refresh finishes and can be retried.
+- Preview work is cancellable, so a slow theme or renderer cannot block navigation and quit.
+
+### Changed
+- Applied themes live in durable snapshots, and valid editor changes are saved as separate local copies.
+- Dry run uses the normal shell diff and leaves application files and shell profiles untouched.
+- Shell changes and installer downloads have regression fixtures. The release workflow verifies package metadata and staged assets.
+
 ### Fixed
 - Snapshot test `test_ui_snapshot` was non-deterministic: forced `hide_font_warning = true` so the Nerd Font banner never appears in the snapshot output
 - Snapshot test was calling `app.save_config()` which overwrote the developer's real `~/.config/posh-tui/config.toml`; removed the call

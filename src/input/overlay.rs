@@ -2,30 +2,25 @@ use crate::app::{App, Mode};
 use crossterm::event::KeyCode;
 
 pub(super) fn handle_overlay(app: &mut App, key: KeyCode) {
-    match app.mode {
-        Mode::Help => {
-            if matches!(key, KeyCode::Char('?') | KeyCode::Esc) {
-                app.mode = Mode::Normal;
+    match key {
+        KeyCode::Up | KeyCode::Char('k') if app.mode != Mode::Message => {
+            app.scroll = app.scroll.saturating_sub(1);
+        }
+        KeyCode::Down | KeyCode::Char('j') if app.mode != Mode::Message => {
+            app.scroll = app.scroll.saturating_add(1);
+        }
+        KeyCode::Up => app.scroll = app.scroll.saturating_sub(1),
+        KeyCode::Down => app.scroll = app.scroll.saturating_add(1),
+        KeyCode::PageUp => app.scroll = app.scroll.saturating_sub(8),
+        KeyCode::PageDown => app.scroll = app.scroll.saturating_add(8),
+        _ => match app.mode {
+            Mode::Help if matches!(key, KeyCode::Char('?') | KeyCode::Esc) => {
+                app.mode = Mode::Normal
             }
-        }
-        Mode::Confirm => match key {
-            KeyCode::Enter => app.do_apply(),
-            KeyCode::Esc => app.mode = Mode::Normal,
+            Mode::Review if key == KeyCode::Enter => app.confirm_review(),
+            Mode::Review if key == KeyCode::Esc => app.cancel_review(),
+            Mode::Message => app.mode = app.message_return,
             _ => {}
         },
-        Mode::SoftRevert => match key {
-            KeyCode::Enter => app.do_soft_revert(),
-            KeyCode::Esc => app.mode = Mode::Normal,
-            _ => {}
-        },
-        Mode::HardRevert => match key {
-            KeyCode::Enter => app.do_hard_revert(),
-            KeyCode::Esc => app.mode = Mode::Normal,
-            _ => {}
-        },
-        Mode::Message => {
-            app.mode = Mode::Normal;
-        }
-        _ => {}
     }
 }

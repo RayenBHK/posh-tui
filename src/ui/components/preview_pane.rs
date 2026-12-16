@@ -12,55 +12,46 @@ pub(crate) fn draw_preview(frame: &mut Frame, app: &crate::app::App, area: Rect)
         .map(|t| format!(" preview — {} ", t.name))
         .unwrap_or(" preview ".to_string());
 
-    let zoom_label = if (app.preview_state.zoom_factor - 1.0).abs() < 0.01 {
+    let zoom_label = if (app.config.zoom_factor - 1.0).abs() < 0.01 {
         String::new()
     } else {
-        format!(" zoom {:.0}% ", (100.0 / app.preview_state.zoom_factor) as u16)
+        format!(" zoom {:.0}% ", (100.0 / app.config.zoom_factor) as u16)
     };
 
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .title(format!("{theme_name}{zoom_label}"));
+    let block = Block::default().borders(Borders::ALL).title(format!(
+        "{theme_name}{zoom_label}{}",
+        match &app.preview_state.status {
+            crate::app::PreviewStatus::Ready { fallback: true, .. } => " Bash fallback ",
+            _ => "",
+        }
+    ));
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    if app.preview_state.preview_loading {
-        frame.render_widget(Paragraph::new("  loading..."), inner);
-        return;
-    }
-
-    // Errors from download_theme() or the preview worker are written into
-    // preview_output as plain strings starting with "  download error:" or
-    // "  preview error:". Render them prominently so the user knows what went wrong.
-    let is_error = app.preview_state.preview_output.trim_start().starts_with("download error:")
-        || app.preview_state.preview_output.trim_start().starts_with("preview error:");
-
-    if is_error {
-        let err_text = app.preview_state.preview_output.clone();
-        frame.render_widget(
-            Paragraph::new(err_text)
-                .style(Style::default().fg(Color::Red))
-                .wrap(Wrap { trim: false }),
-            inner,
-        );
-        return;
-    }
-
-    if app.preview_state.preview_output.is_empty() {
-        let hint = Paragraph::new(Line::from(vec![
-            Span::styled("  press ", Style::default().fg(Color::DarkGray)),
-            Span::styled("Space", Style::default().fg(Color::Yellow)),
-            Span::styled(" to preview  ·  ", Style::default().fg(Color::DarkGray)),
-            Span::styled("p", Style::default().fg(Color::Cyan)),
-            Span::styled(" for immersive mode", Style::default().fg(Color::DarkGray)),
-        ]));
-        frame.render_widget(hint, inner);
-        return;
-    }
-
     let offset = app.preview_state.scroll_offset as usize;
-    // Use the pre-parsed cache populated by poll_preview(); never re-parses on render.
-    let text = app.preview_state.cached_preview.clone().unwrap_or_default();
+    let text = match &app.preview_state.status {
+        crate::app::PreviewStatus::Idle => {
+            frame.render_widget(Paragraph::new("  Space: preview  ·  p: immersive"), inner);
+            return;
+        }
+        crate::app::PreviewStatus::Loading => {
+            frame.render_widget(Paragraph::new("  loading…"), inner);
+            return;
+        }
+        crate::app::PreviewStatus::Failed(error) => {
+            frame.render_widget(
+                Paragraph::new(error.as_str())
+                    .style(Style::default().fg(Color::Red))
+                    .wrap(Wrap { trim: false }),
+                inner,
+            );
+            return;
+        }
+        crate::app::PreviewStatus::Ready { text, revision, .. } => {
+            debug_assert_eq!(revision.len(), 64);
+            text.clone()
+        }
+    };
 
     // scroll by skipping N chars worth of spans per line — preserves styling
     let scrolled: Vec<Line> = text

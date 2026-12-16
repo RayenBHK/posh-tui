@@ -9,12 +9,13 @@ pub struct ImmersiveState {
 impl super::App {
     pub fn imm_submit(&mut self) {
         let input = self.immersive_state.imm_input.trim().to_string();
+        let prompt = self.current_prompt().to_owned();
         self.immersive_state.imm_input.clear();
 
         if input.is_empty() {
             self.immersive_state.imm_history.push(ImmLine {
                 kind: ImmKind::Prompt,
-                content: self.preview_state.preview_output.clone(),
+                content: prompt.clone(),
             });
             return;
         }
@@ -40,7 +41,7 @@ impl super::App {
 
         self.immersive_state.imm_history.push(ImmLine {
             kind: ImmKind::Prompt,
-            content: self.preview_state.preview_output.clone(),
+            content: prompt.clone(),
         });
     }
 
@@ -125,7 +126,7 @@ fn fake_command_output(cmd: &str) -> Vec<String> {
             "  git branch, echo, uname -a, cargo build,".into(),
             "  cargo run, neofetch, clear, cat Cargo.toml".into(),
             "".into(),
-            "press Esc to return · Enter to apply theme".into(),
+            "Esc: return · Ctrl+A: apply theme · Enter: run simulated command".into(),
         ],
         "" => vec![],
         _ => vec![format!("bash: {}: command not found", cmd.split_whitespace().next().unwrap_or(cmd))],

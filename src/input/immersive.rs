@@ -1,21 +1,16 @@
-use crate::app::{App, Mode};
+use crate::app::App;
+use crate::core::shell_plan::Operation;
 use crossterm::event::{KeyCode, KeyModifiers};
 
-pub(super) async fn handle_immersive(app: &mut App, key: KeyCode, mods: KeyModifiers) {
+pub(super) fn handle_immersive(app: &mut App, key: KeyCode, mods: KeyModifiers) {
     match key {
-        KeyCode::Esc => {
-            app.mode = Mode::Normal;
-            app.immersive_state.imm_history.clear();
-            app.immersive_state.imm_input.clear();
-        }
+        KeyCode::Esc => app.switch_immersive(false),
         KeyCode::Char('a') if mods.contains(KeyModifiers::CONTROL) => {
-            if app.selected_theme().is_some() {
-                app.mode = Mode::Confirm;
-            }
+            app.prepare_review(Operation::Apply)
         }
         KeyCode::Enter => app.imm_submit(),
         KeyCode::Backspace => app.imm_backspace(),
-        KeyCode::Char(c) => app.imm_push(c),
+        KeyCode::Char(c) if !mods.contains(KeyModifiers::CONTROL) => app.imm_push(c),
         _ => {}
     }
 }

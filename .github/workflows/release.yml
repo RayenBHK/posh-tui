@@ -6,10 +6,13 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
   build:
+    needs: checks
     strategy:
       fail-fast: false
       matrix:
@@ -44,15 +47,15 @@ jobs:
 
       - name: Install cross
         if: matrix.cross
-        run: cargo install cross --git https://github.com/cross-rs/cross
+        run: cargo install cross --locked --version 0.2.5
 
       - name: Build release binary
         shell: bash
         run: |
           if [ "${{ matrix.cross }}" = "true" ]; then
-            cross build --release --target ${{ matrix.target }}
+            cross build --locked --release --target ${{ matrix.target }}
           else
-            cargo build --release --target ${{ matrix.target }}
+            cargo build --locked --release --target ${{ matrix.target }}
           fi
 
       - name: Rename binary (unix)
@@ -65,13 +68,27 @@ jobs:
         shell: bash
         run: cp target/${{ matrix.target }}/release/posh-tui.exe ${{ matrix.artifact }}
 
+      - name: Smoke test packaged binary
+        if: "!matrix.cross && matrix.target != 'x86_64-apple-darwin'"
+        shell: bash
+        env:
+          ASSET: ${{ matrix.artifact }}
+        run: |
+          "./$ASSET" --version
+          "./$ASSET" --help
+          if [[ "$RUNNER_OS" != Windows ]]; then
+            bash tests/installer.sh "./$ASSET"
+          fi
+
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.artifact }}
 
   release:
-    needs: build
+    needs: [checks, build]
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
 
     steps:
@@ -81,15 +98,8 @@ jobs:
         with:
           merge-multiple: true
 
-      - name: Generate checksums
-        shell: bash
-        run: sha256sum posh-tui-* > checksums.txt
-
-      - name: Extract release notes
-        shell: bash
-        run: |
-          VERSION=${GITHUB_REF_NAME#v}
-          sed -n "/^## \[$VERSION\]/,/^## \[/p" CHANGELOG.md | sed '1d;$d' > RELEASE_NOTES.txt
+      - name: Check release version, notes and assets
+        run: python3 .github/scripts/release_notes.py "$GITHUB_REF_NAME"
 
       - uses: softprops/action-gh-release@v2
         with:

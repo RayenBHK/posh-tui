@@ -2,7 +2,7 @@
 
 A terminal UI for browsing, previewing, and applying [Oh My Posh](https://ohmyposh.dev) themes — built in Rust.
 
-![Rust](https://img.shields.io/badge/rust-1.96%2B-orange)
+![Rust](https://img.shields.io/badge/rust-1.89%2B-orange)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-lightgrey)
 
@@ -10,12 +10,12 @@ A terminal UI for browsing, previewing, and applying [Oh My Posh](https://ohmypo
 
 ## What it does
 
-- Browse all 120+ Oh My Posh themes in a scrollable list (with full mouse support)
+- Browse all 120+ Oh My Posh themes in a scrollable list (with mouse-wheel navigation)
 - **Live ANSI preview** — calls the real `oh-my-posh` binary, renders the actual prompt with full colors
 - **Immersive mode** — full-screen preview at true terminal width with a fake interactive shell
 - **Live Theme Editing** — drop into your `$EDITOR` to tweak a theme and see it reload instantly
 - Apply a theme directly to your shell config (`~/.bashrc`, `~/.zshrc`, `~/.config/fish/config.fish`)
-- Safe by default: `--dry-run` support and always backs up before touching anything
+- Safe by default: `--dry-run` support and reviews the diff and saves recovery data before changing the shell
 - Undo, soft revert, and hard revert capabilities
 - Fuzzy search powered by [nucleo](https://github.com/helix-editor/nucleo)
 - Persistent favourites and last-applied theme across sessions
@@ -26,7 +26,7 @@ A terminal UI for browsing, previewing, and applying [Oh My Posh](https://ohmypo
 
 - [Oh My Posh](https://ohmyposh.dev/docs/installation/linux) installed and in `$PATH`
 - A [Nerd Font](https://www.nerdfonts.com) installed and set in your terminal
-- Rust 1.70+ (for building from source)
+- Rust 1.89+ (for building from source)
 
 ---
 
@@ -38,7 +38,7 @@ A terminal UI for browsing, previewing, and applying [Oh My Posh](https://ohmypo
 curl -sSf https://raw.githubusercontent.com/RayenBHK/posh-tui/main/install.sh | bash
 ```
 
-Installs the latest release binary to `~/.local/bin/posh-tui`.
+Verifies the binary against the release SHA-256 before installing to `~/.local/bin/posh-tui`. The script needs curl and either sha256sum or shasum.
 
 ### cargo
 
@@ -69,7 +69,7 @@ posh-tui --dry-run
 posh-tui --generate-completions bash > ~/.local/share/bash-completion/completions/posh-tui
 ```
 
-The app opens instantly. Themes are fetched from GitHub in the background.
+Cached themes appear while GitHub refreshes in the background. Press r to retry a failed refresh. Dry run shows the real diff and leaves preferences, cache, themes, history and shell files untouched.
 
 ---
 
@@ -109,9 +109,9 @@ Try typing: `ls`, `git status`, `git log`, `neofetch`, `pwd`, `help`
 | Key | Action |
 |-----|--------|
 | `Enter` | Apply selected theme to shell config |
-| `u` | Undo last apply (restores backup) |
+| `u` | Review undo for the last shell edit |
 | `U` | Soft revert — remove posh-tui block only |
-| `Ctrl+U` | Hard revert — remove all oh-my-posh lines |
+| `Ctrl+U` | Review hard revert, including matching manual Oh My Posh lines |
 | `e` | Edit selected theme in `$EDITOR` |
 | `f` | Toggle favourite |
 | `F` | Toggle favourites-only view |
@@ -127,30 +127,17 @@ Try typing: `ls`, `git status`, `git log`, `neofetch`, `pwd`, `help`
 
 ## How apply works
 
-When you apply a theme, posh-tui:
+Press Enter to prepare an exact diff for Bash, Zsh or Fish. Use arrows or PageUp/PageDown to scroll it. Enter confirms and Esc cancels. Bash uses ~/.bashrc, Zsh respects an absolute ZDOTDIR, and Fish respects XDG_CONFIG_HOME. Applied themes live outside the cache, so clearing downloads does not invalidate newly applied themes.
 
-1. Detects your shell via `$SHELL`
-2. Backs up your rc file to `~/.bashrc.posh-tui.bak`
-3. Writes a managed block at the bottom:
+Press u to review undo. If the shell file changed after apply, posh-tui offers to remove the managed block while preserving later edits when possible. Existing .posh-tui.bak files remain available as unverified legacy backups. A malformed marker block must be fixed manually before applying or reverting.
 
-```bash
-# posh-tui:start
-eval "$(/home/user/.local/bin/oh-my-posh init bash --config ~/.cache/posh-tui/themes/catppuccin.omp.json)"
-# posh-tui:end
-```
+Press e to edit a draft using VISUAL or EDITOR. Include an option such as --wait for a GUI editor. When the draft is valid it becomes a local copy, while the installed prompt stays on its current revision until you apply again.
 
-Open a new terminal to see the theme. Press `u` to undo at any time.
+## Platforms and local files
 
----
+Use Bash, Zsh or Fish on Linux, macOS or WSL for shell edits. Native Windows release binaries can browse and preview with an available renderer. PowerShell profile editing is planned separately.
 
-## Config & cache
-
-```
-~/.config/posh-tui/config.toml   # favourites, last applied, zoom factor
-~/.cache/posh-tui/themes/        # downloaded .omp.json files
-```
-
----
+On Linux, preferences live in ~/.config/posh-tui and downloads in ~/.cache/posh-tui. Applied snapshots, local edits and recovery data live in ~/.local/share/posh-tui. These paths follow XDG overrides. See the [contributor guide](DOCUMENTATION.md) for details.
 
 ## Built with
 

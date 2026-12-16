@@ -1,31 +1,32 @@
 mod immersive_state;
 mod preview_state;
+mod review;
 mod search_state;
 mod theme_state;
 
 pub use immersive_state::ImmersiveState;
-pub use preview_state::PreviewState;
+pub use preview_state::{PreviewState, PreviewStatus};
+pub use review::Review;
 pub use search_state::SearchState;
-pub use theme_state::ThemeState;
+pub use theme_state::{ThemeState, View};
 
 use crate::core::config::Config;
-use crate::core::shell::ShellInfo;
-use crate::core::themes::Theme;
-use crate::preview::PreviewWorker;
+use crate::core::error::{PoshError, Result};
+use crate::core::shell::Shell;
+use crate::core::shell_plan::{managed_range, ShellTarget};
+use crate::core::themes::{self, Theme, ThemeClient};
 use crate::search::FuzzySearch;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use tokio::task::JoinHandle;
 
-const PREVIEW_DEBOUNCE: u8 = 5;
-
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Normal,
     Search,
-    Confirm,
     Help,
     Immersive,
-    SoftRevert,
-    HardRevert,
+    Review,
     Message,
 }
 
@@ -42,69 +43,58 @@ pub enum ImmKind {
     Output,
 }
 
+#[derive(Clone, Default)]
+pub struct AppPaths {
+    pub config: PathBuf,
+    pub cache: PathBuf,
+    pub data: PathBuf,
+}
+
 pub struct App {
-    // sub-states
     pub theme_state: ThemeState,
     pub preview_state: PreviewState,
     pub search_state: SearchState,
     pub immersive_state: ImmersiveState,
-
-    // app-level meta
     pub mode: Mode,
     pub should_quit: bool,
-    pub hide_font_warning: bool,
-    pub cache_dir: PathBuf,
-    pub shell_info: Option<ShellInfo>,
     pub message: String,
     pub message_is_err: bool,
-    pub hard_revert_preview: Vec<(usize, String)>,
+    pub message_return: Mode,
     pub config: Config,
-    pub loading: bool,
-    pub refreshing: bool,
-    pub refresh_rx: Option<tokio::sync::mpsc::Receiver<Vec<Theme>>>,
+    saved_config: Config,
+    config_write_enabled: bool,
+    config_save_at: Option<Instant>,
+    pub config_warning: Option<String>,
+    pub catalogue_notice: Option<String>,
+    pub offline: bool,
+    pub local_themes: std::collections::HashSet<themes::ThemeId>,
+    pub paths: AppPaths,
+    pub shell: Shell,
+    pub shell_target: std::result::Result<PathBuf, String>,
+    pub client: ThemeClient,
     pub dry_run: bool,
+    pub refresh: Option<JoinHandle<Result<Vec<Theme>>>>,
+    pub review: Review,
+    pub immersive_theme: Option<Theme>,
+    pub scroll: u16,
+    pub review_can_confirm: bool,
 }
 
 impl App {
-    pub fn new(themes: Vec<Theme>, cache_dir: PathBuf) -> Self {
-        let filtered = (0..themes.len()).collect();
-        let theme_names: Vec<String> = themes.iter().map(|t| t.name.clone()).collect();
-        let config = Config::load();
-
-        let favourites = config.favourites.clone();
-        let zoom_factor = config.zoom_factor;
-        let last_applied = config.last_applied.clone();
-        let hide_font_warning = config.hide_font_warning;
-
-        let selected = last_applied
-            .as_ref()
-            .and_then(|name| themes.iter().position(|t| &t.name == name))
-            .unwrap_or(0);
-
+    pub fn new(
+        paths: AppPaths,
+        config: Config,
+        client: ThemeClient,
+        shell: Shell,
+        shell_target: std::result::Result<PathBuf, String>,
+        dry_run: bool,
+    ) -> Self {
         Self {
-            theme_state: ThemeState {
-                themes,
-                filtered,
-                selected,
-                favourites,
-                show_favs: false,
-                show_recent: false,
-                last_applied,
-            },
-            preview_state: PreviewState {
-                preview_output: String::new(),
-                cached_preview: None,
-                preview_loading: false,
-                worker: PreviewWorker::spawn(),
-                preview_width: 80,
-                terminal_width: 80,
-                scroll_offset: 0,
-                zoom_factor,
-                preview_timer: 0,
-            },
+            theme_state: ThemeState::default(),
+            preview_state: PreviewState::default(),
             search_state: SearchState {
                 search_query: String::new(),
-                fuzzy: FuzzySearch::new(theme_names),
+                fuzzy: FuzzySearch::new(vec![]),
             },
             immersive_state: ImmersiveState {
                 imm_input: String::new(),
@@ -113,248 +103,226 @@ impl App {
             },
             mode: Mode::Normal,
             should_quit: false,
-            hide_font_warning,
-            cache_dir,
-            shell_info: None,
             message: String::new(),
             message_is_err: false,
-            hard_revert_preview: Vec::new(),
+            message_return: Mode::Normal,
+            saved_config: config.clone(),
             config,
-            loading: false,
-            refreshing: false,
-            refresh_rx: None,
-            dry_run: false,
+            config_write_enabled: true,
+            config_save_at: None,
+            config_warning: None,
+            catalogue_notice: None,
+            offline: false,
+            local_themes: Default::default(),
+            paths,
+            shell,
+            shell_target,
+            client,
+            dry_run,
+            refresh: None,
+            review: Review::Idle,
+            immersive_theme: None,
+            scroll: 0,
+            review_can_confirm: false,
         }
     }
 
-    pub fn save_config(&mut self) {
-        self.config.favourites = self.theme_state.favourites.clone();
-        self.config.zoom_factor = self.preview_state.zoom_factor;
-        self.config.last_applied = self.theme_state.last_applied.clone();
-        self.config.hide_font_warning = self.hide_font_warning;
+    pub fn initial_catalogue(&mut self) {
+        let (cached, notice) = themes::cached_catalogue(&self.paths.cache, &self.paths.data);
+        self.catalogue_notice = notice;
+        self.local_themes = themes::local_themes(&self.paths.cache, &self.paths.data)
+            .iter()
+            .map(Theme::id)
+            .collect();
+        self.replace_catalogue(cached);
+        if let Ok(path) = &self.shell_target {
+            if let Err(error) =
+                crate::core::recovery::recover_pending(&self.paths.data, path, self.dry_run)
+            {
+                if self.mode == Mode::Normal {
+                    self.show_message(
+                        format!("Shell recovery needs attention: {error}"),
+                        true,
+                        Mode::Normal,
+                    );
+                }
+            }
+        }
+        self.reconcile_active();
+        self.select_initial_active();
+    }
 
-        if let Err(e) = self.config.save() {
-            eprintln!("config save failed: {e}");
+    pub fn reconcile_active(&mut self) {
+        self.theme_state.active = self.shell_target.as_ref().ok().and_then(|path| {
+            let target = ShellTarget::read(path).ok()?;
+            let text = std::str::from_utf8(target.bytes.as_deref()?).ok()?;
+            let block = &text[managed_range(text).ok()??];
+            if let Some(id) = crate::core::recovery::recorded_theme(&self.paths.data, &target) {
+                return Some(id);
+            }
+            // Legacy cache path. Match a complete filename only within the managed block.
+            self.theme_state
+                .themes
+                .iter()
+                .find(|theme| {
+                    let path = self.paths.cache.join(&theme.filename);
+                    path.to_str().is_some_and(|path| block.contains(path))
+                        && theme.name == self.config.last_applied.as_deref().unwrap_or("")
+                })
+                .map(Theme::id)
+        });
+    }
+
+    pub fn save_config(&mut self) {
+        if self.config_write_enabled && !self.dry_run && self.config != self.saved_config {
+            self.config_save_at = Some(Instant::now() + Duration::from_millis(300));
+        }
+    }
+
+    pub fn disable_config_save(&mut self, error: impl std::fmt::Display) {
+        self.config_write_enabled = false;
+        self.config_warning = Some(format!(
+            "Preferences preserved. Fix the config and restart: {error}"
+        ));
+    }
+
+    pub fn flush_config(&mut self, force: bool) {
+        if !self.config_write_enabled || self.dry_run || self.config == self.saved_config {
+            return;
+        }
+        if !force && self.config_save_at.is_none_or(|at| at > Instant::now()) {
+            return;
+        }
+        self.config_save_at = None;
+        match self.config.save(&self.paths.config) {
+            Ok(()) => {
+                self.saved_config = self.config.clone();
+                self.config_warning = None;
+            }
+            Err(e) => self.config_warning = Some(format!("Could not save preferences: {e}")),
+        }
+    }
+
+    pub fn show_message(&mut self, message: impl Into<String>, is_error: bool, origin: Mode) {
+        self.message = message.into();
+        self.message_is_err = is_error;
+        self.message_return = origin;
+        self.mode = Mode::Message;
+        self.scroll = 0;
+    }
+
+    pub fn start_refresh(&mut self) {
+        if self.refresh.is_some() {
+            return;
+        }
+        let client = self.client.clone();
+        self.refresh = Some(tokio::spawn(async move { client.catalogue().await }));
+    }
+
+    pub async fn poll_refresh(&mut self) {
+        if !self.refresh.as_ref().is_some_and(JoinHandle::is_finished) {
+            return;
+        }
+        let Some(task) = self.refresh.take() else {
+            return;
+        };
+        match task.await {
+            Ok(Ok(mut themes)) if !themes.is_empty() => {
+                self.offline = false;
+                self.catalogue_notice = if self.dry_run {
+                    None
+                } else {
+                    themes::save_catalogue(&self.paths.cache, &themes)
+                        .err()
+                        .map(|e| format!("Loaded, but could not save catalogue: {e}"))
+                };
+                for local in themes::local_themes(&self.paths.cache, &self.paths.data) {
+                    if !themes.iter().any(|entry| entry.id() == local.id()) {
+                        themes.push(local);
+                    }
+                }
+                self.replace_catalogue(themes);
+                self.reconcile_active();
+            }
+            Ok(Ok(_)) => {
+                self.offline = true;
+                self.catalogue_notice = Some("Empty catalogue response. Press r to retry.".into())
+            }
+            Ok(Err(e)) => {
+                self.offline = true;
+                self.catalogue_notice =
+                    Some(format!("Catalogue unavailable: {e}. Press r to retry."))
+            }
+            Err(e) => {
+                self.catalogue_notice = Some(format!("Refresh stopped: {e}. Press r to retry."))
+            }
         }
     }
 
     pub fn tick(&mut self) {
-        self.immersive_state.imm_cursor_tick =
-            self.immersive_state.imm_cursor_tick.wrapping_add(1);
+        self.flush_config(false);
+        self.immersive_state.imm_cursor_tick = (self.immersive_state.imm_cursor_tick + 1) % 60;
     }
 
-    pub fn start_refresh(&mut self) {
-        if self.refreshing {
-            return;
-        }
-        self.refreshing = true;
-        self.preview_state.preview_output.clear();
-        self.preview_state.cached_preview = None;
-
-        let (tx, rx) = tokio::sync::mpsc::channel::<Vec<Theme>>(1);
-        self.refresh_rx = Some(rx);
-
-        tokio::spawn(async move {
-            if let Ok(list) = crate::core::themes::fetch_theme_list().await {
-                let _ = tx.send(list).await;
-            }
-        });
-    }
-
-    pub async fn poll_refresh(&mut self) {
-        if !self.refreshing {
-            return;
-        }
-        let done = if let Some(rx) = &mut self.refresh_rx {
-            match rx.try_recv() {
-                Ok(list) => {
-                    self.init_themes(list);
-                    Some(true)
-                }
-                Err(_) => None,
-            }
+    pub fn preview_theme(&self) -> Option<&Theme> {
+        if self.is_immersive() {
+            self.immersive_theme.as_ref()
         } else {
-            None
-        };
-
-        if done.is_some() {
-            self.refreshing = false;
-            self.refresh_rx = None;
-            self.message = format!("✓ refreshed — {} themes loaded", self.theme_state.themes.len());
-            self.message_is_err = false;
-            self.mode = Mode::Message;
+            self.selected_theme()
         }
     }
 
-    pub fn load_shell_info(&mut self) {
-        match crate::core::shell::ShellInfo::load() {
-            Ok(info) => self.shell_info = Some(info),
-            Err(e) => {
-                self.message = format!("shell detection failed: {e}");
-                self.message_is_err = true;
-                self.mode = Mode::Message;
-            }
-        }
+    pub fn is_immersive(&self) -> bool {
+        self.mode == Mode::Immersive
+            || self.review.origin() == Some(Mode::Immersive)
+            || (self.mode == Mode::Message && self.message_return == Mode::Immersive)
     }
 
-    pub fn do_apply(&mut self) {
-        let Some(info) = &self.shell_info else { return };
-        let Some(theme) = self.selected_theme() else {
-            return;
-        };
-        let theme_path = self.cache_dir.join(&theme.filename);
-        let theme_name = theme.name.clone();
-        let rc_path = info.rc_path.display().to_string();
-
-        if self.dry_run {
-            self.message = format!("DRY RUN: Would have modified {}", rc_path);
-            self.message_is_err = false;
-            self.mode = Mode::Message;
-            return;
+    pub fn cancel_background(&mut self) {
+        if let Some(task) = self.refresh.take() {
+            task.abort();
         }
-
-        match crate::core::shell::apply_theme(self.shell_info.as_ref().unwrap(), &theme_path) {
-            Ok(_) => {
-                self.theme_state.last_applied = Some(theme_name.clone());
-                self.config.last_applied = Some(theme_name.clone());
-                self.save_config();
-                self.message = format!(
-                    "✓ applied {}  →  {}\n\nopen a new terminal to see it.\npress u to undo.",
-                    theme_name, rc_path,
-                );
-                self.message_is_err = false;
-                self.load_shell_info();
-            }
-            Err(e) => {
-                self.message = format!("✗ apply failed: {e}");
-                self.message_is_err = true;
-            }
-        }
-        self.mode = Mode::Message;
-    }
-
-    pub fn do_undo(&mut self) {
-        let Some(info) = &self.shell_info else { return };
-
-        if self.dry_run {
-            self.message = format!(
-                "DRY RUN: Would have restored backup to {}",
-                info.rc_path.display()
-            );
-            self.message_is_err = false;
-            self.mode = Mode::Message;
-            return;
-        }
-
-        match crate::core::shell::undo(info) {
-            Ok(_) => {
-                self.message = format!("✓ restored backup\n→ {}", info.backup_path.display());
-                self.message_is_err = false;
-                self.load_shell_info();
-            }
-            Err(e) => {
-                self.message = format!("✗ undo failed: {e}");
-                self.message_is_err = true;
-            }
-        }
-        self.mode = Mode::Message;
-    }
-
-    pub fn do_soft_revert(&mut self) {
-        let Some(info) = &self.shell_info else { return };
-
-        if self.dry_run {
-            self.message = format!(
-                "DRY RUN: Would have removed posh-tui block from {}",
-                info.rc_path.display()
-            );
-            self.message_is_err = false;
-            self.mode = Mode::Message;
-            return;
-        }
-
-        match crate::core::shell::soft_revert(info) {
-            Ok(_) => {
-                self.message = "✓ removed posh-tui block from rc file\n\nopen a new terminal to see default prompt.".into();
-                self.message_is_err = false;
-                self.load_shell_info();
-            }
-            Err(e) => {
-                self.message = format!("✗ revert failed: {e}");
-                self.message_is_err = true;
-            }
-        }
-        self.mode = Mode::Message;
-    }
-
-    pub fn do_hard_revert(&mut self) {
-        let Some(info) = &self.shell_info else { return };
-
-        if self.dry_run {
-            self.message = format!(
-                "DRY RUN: Would have removed oh-my-posh lines from {}",
-                info.rc_path.display()
-            );
-            self.message_is_err = false;
-            self.mode = Mode::Message;
-            return;
-        }
-
-        match crate::core::shell::hard_revert(info) {
-            Ok(n) => {
-                self.message = format!(
-                    "✓ removed {n} oh-my-posh line(s) from {}\n\nopen a new terminal to see default prompt.",
-                    info.rc_path.display()
-                );
-                self.message_is_err = false;
-                self.load_shell_info();
-            }
-            Err(e) => {
-                self.message = format!("✗ hard revert failed: {e}");
-                self.message_is_err = true;
-            }
-        }
-        self.mode = Mode::Message;
-    }
-
-    pub fn prepare_hard_revert(&mut self) {
-        let Some(info) = &self.shell_info else { return };
-        match crate::core::shell::hard_revert_preview(info) {
-            Ok(lines) => {
-                self.hard_revert_preview = lines;
-                self.mode = Mode::HardRevert;
-            }
-            Err(e) => {
-                self.message = format!("✗ {e}");
-                self.message_is_err = true;
-                self.mode = Mode::Message;
-            }
-        }
+        self.cancel_preview();
+        self.cancel_review();
+        self.cancel_editor();
     }
 }
 
-/// Shared test helper — creates a deterministic set of three themes.
-/// Used by theme_state::tests and preview_state::tests to avoid duplication.
+pub fn load_config(path: &Path) -> (Config, Option<String>) {
+    match Config::load(path) {
+        Ok(config) => (config, None),
+        Err(e) => (Config::default(), Some(format!("{}: {e}", path.display()))),
+    }
+}
+
+fn worker_error(e: tokio::task::JoinError) -> PoshError {
+    PoshError::Theme(format!("Background work stopped: {e}"))
+}
+
 #[cfg(test)]
-pub(crate) fn dummy_themes() -> Vec<crate::core::themes::Theme> {
-    vec![
-        crate::core::themes::Theme {
-            name: "catppuccin".into(),
-            filename: "catppuccin.omp.json".into(),
-            raw_url: "http://example.com/1".into(),
-            local: None,
-        },
-        crate::core::themes::Theme {
-            name: "tokyo-night".into(),
-            filename: "tokyo-night.omp.json".into(),
-            raw_url: "http://example.com/2".into(),
-            local: None,
-        },
-        crate::core::themes::Theme {
-            name: "agnoster".into(),
-            filename: "agnoster.omp.json".into(),
-            raw_url: "http://example.com/3".into(),
-            local: None,
-        },
-    ]
+pub(crate) fn dummy_themes() -> Vec<Theme> {
+    ["catppuccin", "tokyo-night", "agnoster"]
+        .iter()
+        .map(|name| Theme::from_filename(&format!("{name}.omp.json")).unwrap())
+        .collect()
+}
+
+#[cfg(test)]
+pub(crate) fn fixture_app(root: &tempfile::TempDir, themes: Vec<Theme>, config: Config) -> App {
+    let paths = AppPaths {
+        config: root.path().join("config.toml"),
+        cache: root.path().join("themes"),
+        data: root.path().join("data"),
+    };
+    let mut app = App::new(
+        paths,
+        config,
+        ThemeClient::new("http://127.0.0.1:1", "http://127.0.0.1:1", Duration::ZERO).unwrap(),
+        Shell::Bash,
+        Ok(root.path().join(".bashrc")),
+        false,
+    );
+    app.replace_catalogue(themes);
+    app.preview_state.deadline = None;
+    app
 }

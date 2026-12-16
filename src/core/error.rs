@@ -24,6 +24,9 @@ pub enum PoshError {
     #[error("Config error: {0}")]
     Config(String),
 
+    #[error("Theme error: {0}")]
+    Theme(String),
+
     #[error("Rate limit: {0}")]
     RateLimit(String),
 }

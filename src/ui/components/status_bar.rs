@@ -1,4 +1,4 @@
-use crate::app::Mode;
+use crate::app::{App, Mode};
 use ratatui::{
     layout::Rect,
     style::{Color, Style},
@@ -6,17 +6,21 @@ use ratatui::{
     Frame,
 };
 
-pub(crate) fn draw_statusbar(frame: &mut Frame, app: &crate::app::App, area: Rect) {
-    let text = match app.mode {
-        Mode::Search  => " Esc: cancel  ↑↓: navigate",
-        Mode::Normal  => " Space: preview  p: immersive  Enter: apply  u: undo  U: revert  Ctrl+U: hard revert  r: refresh  /: search  x: random  R: recent  ?: help  q: quit",
-        Mode::Confirm => " Enter: confirm  Esc: cancel",
-        Mode::Help    => " ?: close",
-        Mode::Message => " any key: close",
-        _             => "",
+pub(crate) fn draw_statusbar(frame: &mut Frame, app: &App, area: Rect) {
+    let keys = match app.mode {
+        Mode::Search => " Esc: clear  ↑↓: select  Enter: browse",
+        _ => " ?: help  q: quit  /: search  Space: preview  p: immersive  Enter: apply",
     };
+    let mut lines = Vec::new();
+    if let Some(warning) = &app.config_warning {
+        lines.push(warning.lines().next().unwrap_or("Preferences warning"));
+    }
+    if let Some(notice) = &app.catalogue_notice {
+        lines.push(notice.lines().next().unwrap_or("Catalogue warning"));
+    }
+    lines.push(keys);
     frame.render_widget(
-        Paragraph::new(text).style(Style::default().fg(Color::DarkGray)),
+        Paragraph::new(lines.join("\n")).style(Style::default().fg(Color::Gray)),
         area,
     );
 }

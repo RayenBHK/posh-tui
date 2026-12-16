@@ -1,97 +1,87 @@
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
 
-REPO="RayenBHK/posh-tui"
-BIN_NAME="posh-tui"
-INSTALL_DIR="${HOME}/.local/bin"
+install_posh_tui() (
+    local destination=$1 repo=RayenBHK/posh-tui asset os cpu tag metadata
+    local stage='' url expected actual reported
+    trap 'if [[ -n $stage ]]; then rm -rf -- "$stage"; fi' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
 
-# colors
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-CYAN='\033[0;36m'
-RESET='\033[0m'
+    os=$(uname -s)
+    cpu=$(uname -m)
+    case "$os" in
+        Linux) os=linux ;;
+        Darwin) os=macos ;;
+        *) printf 'Unsupported OS: %s
+' "$os" >&2; exit 1 ;;
+    esac
+    case "$cpu" in
+        x86_64) ;;
+        aarch64|arm64) cpu=aarch64 ;;
+        *) printf 'Unsupported architecture: %s
+' "$cpu" >&2; exit 1 ;;
+    esac
+    asset="posh-tui-$cpu-$os"
 
-info()    { echo -e "${CYAN}  →${RESET} $1"; }
-success() { echo -e "${GREEN}  ✓${RESET} $1"; }
-warn()    { echo -e "${YELLOW}  ⚠${RESET} $1"; }
-error()   { echo -e "${RED}  ✗${RESET} $1"; exit 1; }
+    if command -v sha256sum >/dev/null 2>&1; then
+        checksum=(sha256sum)
+    elif command -v shasum >/dev/null 2>&1; then
+        checksum=(shasum -a 256)
+    else
+        printf 'Install sha256sum or shasum to verify the download.
+' >&2
+        exit 1
+    fi
+    local -a curl_args=(-fsSL --connect-timeout 5 --max-time 120)
+    metadata=$(curl "${curl_args[@]}" "https://api.github.com/repos/$repo/releases/latest")
+    tag=$(printf '%s
+' "$metadata" | sed -nE 's/^[[:space:]]*"tag_name":[[:space:]]*"([^"]+)".*$/\1/p')
+    if [[ ! $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        printf 'Could not determine a valid release tag.
+' >&2
+        exit 1
+    fi
 
-echo ""
-echo -e "${CYAN}  posh-tui installer${RESET}"
-echo "  ─────────────────────────────────"
-echo ""
+    mkdir -p -- "$destination" || exit 1
+    stage=$(mktemp -d "$destination/.posh-tui.XXXXXXXX") || exit 1
+    url="https://github.com/$repo/releases/download/$tag"
+    curl "${curl_args[@]}" "$url/$asset" -o "$stage/$asset" || exit 1
+    curl "${curl_args[@]}" "$url/checksums.txt" -o "$stage/checksums.txt" || exit 1
+    expected=$(awk -v asset="$asset" '
+        $2 == asset || $2 == "*" asset { count++; digest = $1; if (NF != 2) invalid = 1 }
+        END { if (count != 1 || invalid || length(digest) != 64 || digest ~ /[^[:xdigit:]]/) exit 1; print tolower(digest) }
+    ' "$stage/checksums.txt") || { printf 'Missing or malformed checksum for %s
+' "$asset" >&2; exit 1; }
+    actual=$("${checksum[@]}" "$stage/$asset") || exit 1
+    if [[ ${actual%% *} != "$expected" ]]; then
+        printf 'Checksum mismatch for %s
+' "$asset" >&2
+        exit 1
+    fi
+    chmod +x "$stage/$asset" || exit 1
+    reported=$("$stage/$asset" --version) || exit 1
+    if [[ $reported != "posh-tui ${tag#v}" ]]; then
+        printf 'Expected posh-tui %s, got %s
+' "${tag#v}" "$reported" >&2
+        exit 1
+    fi
+    if [[ -d $destination/posh-tui ]]; then
+        printf 'Installation path is a directory: %s/posh-tui
+' "$destination" >&2
+        exit 1
+    fi
+    mv -f -- "$stage/$asset" "$destination/posh-tui" || exit 1
+    printf 'Installed %s/posh-tui
+' "$destination"
+    case ":${PATH:-}:" in
+        *":$destination:"*) printf 'Run posh-tui to get started.
+' ;;
+        *) printf 'Add %s to your shell PATH.
+' "$destination" ;;
+    esac
+)
 
-# detect OS and arch
-OS="$(uname -s)"
-ARCH="$(uname -m)"
-
-case "$OS" in
-    Linux*)  PLATFORM="linux" ;;
-    Darwin*) PLATFORM="macos" ;;
-    *)       error "unsupported OS: $OS" ;;
-esac
-
-case "$ARCH" in
-    x86_64)  ARCH_NAME="x86_64" ;;
-    aarch64) ARCH_NAME="aarch64" ;;
-    arm64)   ARCH_NAME="aarch64" ;;
-    *)       error "unsupported architecture: $ARCH" ;;
-esac
-
-info "detected: $PLATFORM / $ARCH_NAME"
-
-# get latest release version
-info "fetching latest release..."
-LATEST=$(curl -sSf "https://api.github.com/repos/${REPO}/releases/latest" \
-    | grep '"tag_name"' \
-    | sed -E 's/.*"tag_name": *"([^"]+)".*/\1/')
-
-if [ -z "$LATEST" ]; then
-    error "could not fetch latest release — check your internet connection"
+if [[ ${BASH_SOURCE[0]:-} == "$0" || ${BASH_SOURCE[0]:-} == '' ]]; then
+    install_posh_tui "$HOME/.local/bin"
 fi
-
-info "latest version: $LATEST"
-
-# construct download URL
-# binary name format: posh-tui-{version}-{arch}-{platform}
-BINARY="${BIN_NAME}-${LATEST}-${ARCH_NAME}-${PLATFORM}"
-DOWNLOAD_URL="https://github.com/${REPO}/releases/download/${LATEST}/${BINARY}"
-
-# download
-TMP_DIR="$(mktemp -d)"
-TMP_BIN="${TMP_DIR}/${BIN_NAME}"
-
-info "downloading ${BINARY}..."
-if ! curl -sSfL "$DOWNLOAD_URL" -o "$TMP_BIN" 2>/dev/null; then
-    # fallback — try plain binary name (single platform release)
-    FALLBACK_URL="https://github.com/${REPO}/releases/download/${LATEST}/${BIN_NAME}"
-    info "trying fallback download..."
-    curl -sSfL "$FALLBACK_URL" -o "$TMP_BIN" \
-        || error "download failed — visit https://github.com/${REPO}/releases"
-fi
-
-# make executable
-chmod +x "$TMP_BIN"
-
-# install
-mkdir -p "$INSTALL_DIR"
-mv "$TMP_BIN" "${INSTALL_DIR}/${BIN_NAME}"
-rm -rf "$TMP_DIR"
-
-success "installed to ${INSTALL_DIR}/${BIN_NAME}"
-
-# check if install dir is in PATH
-if ! echo "$PATH" | grep -q "$INSTALL_DIR"; then
-    warn "${INSTALL_DIR} is not in your PATH"
-    echo ""
-    echo "  add this to your ~/.bashrc or ~/.zshrc:"
-    echo ""
-    echo -e "    ${YELLOW}export PATH=\"\$HOME/.local/bin:\$PATH\"${RESET}"
-    echo ""
-else
-    echo ""
-    success "run ${CYAN}posh-tui${RESET} to get started"
-fi
-
-echo ""

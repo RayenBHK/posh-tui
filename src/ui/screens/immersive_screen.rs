@@ -10,7 +10,9 @@ use ratatui::{
 
 pub(crate) fn draw_immersive(frame: &mut Frame, app: &mut crate::app::App) {
     let area = frame.area();
-    app.preview_state.terminal_width = area.width;
+    if area.height < 4 || area.width == 0 {
+        return;
+    }
 
     // full black background
     frame.render_widget(
@@ -20,7 +22,7 @@ pub(crate) fn draw_immersive(frame: &mut Frame, app: &mut crate::app::App) {
 
     // top hint bar — 1 line
     let theme_name = app
-        .selected_theme()
+        .preview_theme()
         .map(|t| t.name.clone())
         .unwrap_or_else(|| "unknown".to_string());
 
@@ -75,7 +77,11 @@ pub(crate) fn draw_immersive(frame: &mut Frame, app: &mut crate::app::App) {
     );
 
     // input line pinned at very bottom
-    let cursor_char = if app.immersive_state.imm_cursor_tick < 30 { "█" } else { " " };
+    let cursor_char = if app.immersive_state.imm_cursor_tick < 30 {
+        "█"
+    } else {
+        " "
+    };
     let input_line = format!("❯ {}{}", app.immersive_state.imm_input, cursor_char);
     let input_area = Rect {
         x: area.x,
@@ -145,6 +151,15 @@ pub(crate) fn draw_immersive(frame: &mut Frame, app: &mut crate::app::App) {
                 }
             }
         }
+    }
+
+    match &app.preview_state.status {
+        crate::app::PreviewStatus::Loading => all_lines.push(Line::from("Loading preview…")),
+        crate::app::PreviewStatus::Failed(error) => all_lines.push(Line::from(error.clone())),
+        crate::app::PreviewStatus::Ready { fallback: true, .. } => {
+            all_lines.push(Line::from("Preview uses Bash fallback"))
+        }
+        _ => {}
     }
 
     // always scroll to show latest lines — like a real terminal

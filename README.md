@@ -88,18 +88,21 @@ Cached themes appear while GitHub refreshes in the background. Press r to retry 
 
 | Key | Action |
 |-----|--------|
-| `Space` | Preview selected theme in side pane |
+| `Space` | Refresh the selected theme's preview |
+| `Tab` | Switch between the list and preview in narrow terminals |
 | `p` | Immersive full-screen preview |
 | `<` / `>` | Scroll preview left / right |
-| `-` / `=` | Zoom out / in |
-| `0` | Reset zoom |
+| `-` / `=` | Simulate more / fewer terminal columns |
+| `0` | Reset simulated columns |
+
+Below 72 columns, the theme list and preview use the full terminal width one at a time. Press Space to open and refresh the preview, or Tab to switch panes while keeping your selection.
 
 ### Immersive mode
 
 | Key | Action |
 |-----|--------|
-| `Enter` | Run fake command |
-| `Ctrl+A` | Apply theme from immersive mode |
+| `Enter` | Run a simulated command |
+| `Ctrl+A` | Review the theme for applying |
 | `Esc` | Return to browser |
 
 Try typing: `ls`, `git status`, `git log`, `neofetch`, `pwd`, `help`
@@ -108,7 +111,7 @@ Try typing: `ls`, `git status`, `git log`, `neofetch`, `pwd`, `help`
 
 | Key | Action |
 |-----|--------|
-| `Enter` | Apply selected theme to shell config |
+| `Enter` | Review the shell edit for the selected theme |
 | `u` | Review undo for the last shell edit |
 | `U` | Soft revert — remove posh-tui block only |
 | `Ctrl+U` | Review hard revert, including matching manual Oh My Posh lines |
@@ -121,13 +124,17 @@ Try typing: `ls`, `git status`, `git log`, `neofetch`, `pwd`, `help`
 | `n` / `N` | Dismiss Nerd Font warning banner |
 | `?` | Help overlay |
 | `q` | Quit |
-| `Scroll` | Scroll up/down the theme list |
+| Mouse wheel | Scroll a dialog or navigate the theme list |
+
+In the list, `>` marks the selected row. The tags `A`, `F` and `!` mark the applied theme, favourites and theme files unavailable offline.
 
 ---
 
 ## How apply works
 
-Press Enter to prepare an exact diff for Bash, Zsh or Fish. Use arrows or PageUp/PageDown to scroll it. Enter confirms and Esc cancels. Bash uses ~/.bashrc, Zsh respects an absolute ZDOTDIR, and Fish respects XDG_CONFIG_HOME. Applied themes live outside the cache, so clearing downloads does not invalidate newly applied themes.
+Press Enter to prepare an exact diff for Bash, Zsh or Fish. Use the arrow keys, PageUp/PageDown or the mouse wheel to scroll. Home and End jump to the first and last pages. Enter confirms and Esc cancels. Review requires at least 32 columns and 8 rows.
+
+Bash uses ~/.bashrc, Zsh respects an absolute ZDOTDIR, and Fish respects XDG_CONFIG_HOME. Applied themes live outside the cache, so clearing downloads does not invalidate newly applied themes.
 
 Press u to review undo. If the shell file changed after apply, posh-tui offers to remove the managed block while preserving later edits when possible. Existing .posh-tui.bak files remain available as unverified legacy backups. A malformed marker block must be fixed manually before applying or reverting.
 

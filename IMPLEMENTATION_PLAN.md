@@ -37,7 +37,7 @@ Use this as the progress index. Each link jumps to the detailed instructions and
 - [x] [A10 · Cancel obsolete previews and keep input responsive](#a10)
 - [x] [A11 · Restore the terminal reliably and protect edits](#a11)
 - [x] [A12 · Put the patch behind reproducible release checks](#a12)
-- [ ] [B01 · Adapt the layout to available terminal space](#b01)
+- [x] [B01 · Adapt the layout to available terminal space](#b01)
 - [ ] [B02 · Make controls consistent across modes](#b02)
 - [ ] [B03 · Make offline state, errors and theme provenance visible](#b03)
 - [ ] [B04 · Expose recovery history](#b04)
@@ -628,7 +628,19 @@ Run J01–J10 for A. Repeat the affected journeys as subsequent work changes tho
 
 > Read IMPLEMENTATION_PLAN.md in the posh-tui clone. Implement milestone A in dependency order, starting with A01. Treat the source and current Git diff as authoritative. Preserve existing work. Use isolated fixtures for all writes. Run focused tests for each step and the milestone checks in section 7. Update the checklist and handoff record with evidence. If context runs low, record the next concrete action before continuing. Leave release publication and later milestones for separate instructions.
 
-**Progress record** · Milestone A is implemented in the local clone. The source and plan are recorded on `codex/milestone-a-v0.4.3`. The package version is 0.4.3. Publication was outside this work.
+**Progress record** · B01 is implemented on `codex/b01-responsive-layout`, based on the merged Milestone A at `530c9ac`. The package version remains 0.4.3.
+
+| Field | B01 handoff |
+| --- | --- |
+| Finished | Pane sizing and narrow-terminal preview toggle, shared scrollable dialogs, terminal-cell-aware preview and input, and accessible status and empty-state text. |
+| Layout decisions | A list needs 20 text cells plus the selection marker and borders, and a preview needs 46 text cells plus borders. Below 72 columns, Tab switches between full-width panes. Below 32×8, a compact message replaces the dialog and confirmation is disabled. These dimensions fill in the thresholds left open in B01. |
+| Dialog behavior | The action row is pinned, and the visible row range is on the bottom border. Long paths and diffs wrap at grapheme boundaries. The viewport clamps the scroll position after resize. The review still holds the original plan and theme identity. |
+| Verification | Linux x86_64 stable Rust formatting, locked all-target checks, Clippy with warnings denied, all 35 Rust tests, and the release build passed. The locked all-target check passed with Rust 1.89. The updated 80×24 snapshot was reviewed. TestBackend also covers 32×8, 60×16, 120×30, 220×45, and undersized confirmation. |
+| Journey evidence | All 10 Linux pseudo-terminal cases passed against the release build using a fake renderer and disposable homes. The added J09 case switches panes and enters immersive at 60×16, resizes an open review through an undersized terminal, then confirms the dry run with the shell file unchanged. Installer, workflow and CLI completion checks passed. |
+| Plan deviations | No B01 acceptance criteria were deferred. The shared dialog uses terminal-cell wrapping and row counts directly so a review can reach rows beyond the widget's 16-bit scroll offset. |
+| Next action | Start [B02](#b02) to unify key dispatch and mouse hit regions with the layout. |
+
+### Milestone A handoff
 
 | Field | Current handoff |
 | --- | --- |

@@ -1,40 +1,35 @@
-use ratatui::{
-    layout::{Constraint, Direction, Layout},
-    style::{Color, Style},
-    widgets::Paragraph,
-    Frame,
-};
+use crate::app::{App, Mode};
+use crate::ui::components::{preview_pane, theme_list};
+use ratatui::{layout::Rect, Frame};
 
-use super::super::components::{preview_pane, theme_list};
+const BORDERS: u16 = 2;
+// Leave 20 cells for a theme row after the selection marker and borders.
+const LIST_MIN: u16 = 20 + 2 + BORDERS;
+// Leave room for a prompt containing a directory, branch and short status.
+const PROMPT_MIN: u16 = 46 + BORDERS;
 
-pub(crate) fn draw_main(frame: &mut Frame, app: &mut crate::app::App, area: ratatui::layout::Rect) {
-    let mut main_area = area;
-    if !app.config.hide_font_warning {
-        let v_chunks = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([Constraint::Min(0), Constraint::Length(1)])
-            .split(area);
-        main_area = v_chunks[0];
-
-        let banner = Paragraph::new(
-            " ℹ️  Ensure a Nerd Font is installed in your terminal. Press 'N' to dismiss. ",
-        )
-        .style(Style::default().fg(Color::Black).bg(Color::Yellow));
-        frame.render_widget(banner, v_chunks[1]);
-    }
-
-    let chunks = panes(main_area);
-    theme_list::draw_list(frame, app, chunks[0]);
-    preview_pane::draw_preview(frame, app, chunks[1]);
+fn list_width(columns: u16) -> Option<u16> {
+    let extra = columns.checked_sub(LIST_MIN + PROMPT_MIN)?;
+    Some((LIST_MIN + extra / 4).min(40))
 }
 
-pub fn panes(area: ratatui::layout::Rect) -> std::rc::Rc<[ratatui::layout::Rect]> {
-    let list_pct = if area.width < 100 { 28 } else { 22 };
-    Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([
-            Constraint::Percentage(list_pct),
-            Constraint::Percentage(100 - list_pct),
-        ])
-        .split(area)
+pub(crate) fn is_single_pane(columns: u16) -> bool {
+    list_width(columns).is_none()
+}
+
+pub(crate) fn preview_width(columns: u16) -> u16 {
+    (columns - list_width(columns).unwrap_or_default()).saturating_sub(BORDERS)
+}
+
+pub(crate) fn draw_main(frame: &mut Frame, app: &mut App, area: Rect) {
+    if let Some(width) = list_width(area.width) {
+        let list = Rect::new(area.x, area.y, width, area.height);
+        let preview = Rect::new(area.x + width, area.y, area.width - width, area.height);
+        theme_list::draw_list(frame, app, list);
+        preview_pane::draw_preview(frame, app, preview);
+    } else if app.compact_preview && app.mode != Mode::Search {
+        preview_pane::draw_preview(frame, app, area);
+    } else {
+        theme_list::draw_list(frame, app, area);
+    }
 }

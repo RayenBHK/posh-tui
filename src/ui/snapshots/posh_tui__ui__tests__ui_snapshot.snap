@@ -1,28 +1,29 @@
 ---
-source: src/ui/mod.rs
-expression: content
+source: src/ui/tests.rs
+assertion_line: 51
+expression: "render(&mut terminal, &mut app, 80, 24)"
 ---
 ┌ posh-tui  ───────────────────────────────────────────────────────────────────┐
 │ type / to search...                                                          │
 └──────────────────────────────────────────────────────────────────────────────┘
-┌ themes (2) ────────┐┌ preview — theme1 ──────────────────────────────────────┐
-│▶    theme1         ││  Space: preview  ·  p: immersive                       │
-│     theme2         ││                                                        │
-│                    ││                                                        │
-│                    ││                                                        │
-│                    ││                                                        │
-│                    ││                                                        │
-│                    ││                                                        │
-│                    ││                                                        │
-│                    ││                                                        │
-│                    ││                                                        │
-│                    ││                                                        │
-│                    ││                                                        │
-│                    ││                                                        │
-│                    ││                                                        │
-│                    ││                                                        │
-│                    ││                                                        │
-│                    ││                                                        │
-│                    ││                                                        │
-└────────────────────┘└────────────────────────────────────────────────────────┘
- ?: help  q: quit  /: search  Space: preview  p: immersive  Enter: apply
+┌ themes (2) ────────────┐┌ preview: theme1 ───────────────────────────────────┐
+│> theme1                ││Space: preview  p: immersive                        │
+│  theme2                ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+└────────────────────────┘└ 52 simulated cols ─────────────────────────────────┘
+?: help  /: search  Enter: apply  Space: preview  p: immersive  q: quit

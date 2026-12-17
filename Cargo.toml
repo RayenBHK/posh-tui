@@ -16,7 +16,7 @@ path = "src/main.rs"
 [dependencies]
 clap       = { version = "4.5", features = ["derive"] }
 clap_complete = "4.5"
-ratatui    = { version = "0.29", features = ["unstable-rendered-line-info"] }
+ratatui    = "0.29"
 crossterm  = "0.28"
 tokio      = { version = "1", features = ["full"] }
 reqwest    = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
@@ -33,6 +33,8 @@ tempfile   = "3.10"
 sha2       = "0.11"
 similar    = "2.7"
 shlex      = "2"
+unicode-segmentation = "1.13"
+unicode-width = "0.2"
 
 [dev-dependencies]
 wiremock = "0.6.5"

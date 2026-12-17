@@ -7,6 +7,8 @@ mod theme_state;
 pub use immersive_state::ImmersiveState;
 pub use preview_state::{PreviewState, PreviewStatus};
 pub use review::Review;
+#[cfg(test)]
+pub(crate) use review::Reviewed;
 pub use search_state::SearchState;
 pub use theme_state::{ThemeState, View};
 
@@ -76,7 +78,9 @@ pub struct App {
     pub refresh: Option<JoinHandle<Result<Vec<Theme>>>>,
     pub review: Review,
     pub immersive_theme: Option<Theme>,
-    pub scroll: u16,
+    pub compact_preview: bool,
+    pub scroll: usize,
+    pub dialog_rows: usize,
     pub review_can_confirm: bool,
 }
 
@@ -122,7 +126,9 @@ impl App {
             refresh: None,
             review: Review::Idle,
             immersive_theme: None,
+            compact_preview: false,
             scroll: 0,
+            dialog_rows: 0,
             review_can_confirm: false,
         }
     }

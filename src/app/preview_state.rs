@@ -43,7 +43,7 @@ pub struct PreviewState {
     pub status: PreviewStatus,
     pub preview_width: u16,
     pub terminal_width: u16,
-    pub scroll_offset: u16,
+    pub scroll_offset: usize,
     pub deadline: Option<Instant>,
     generation: u64,
     task: Option<JoinHandle<PreviewResult>>,

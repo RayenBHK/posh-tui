@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Narrow terminals show a full-width theme list or preview. Tab switches panes while preserving the selected theme.
+- Help, errors and shell reviews keep actions visible while scrolling. Reviews require at least 32 columns and 8 rows to confirm.
+
+### Fixed
+- Preview scrolling and input cursors account for wide and combining characters. The scroll position is shown on the border, leaving prompt text visible.
+
 ## [0.4.3]
 
 ### Fixed

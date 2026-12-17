@@ -273,6 +273,32 @@ def editor_and_help(f):
         ui.quit()
 
 
+def compact_preview_and_review(f):
+    original = f.rc.read_bytes()
+    with f.start("--dry-run", width=60, height=16) as ui:
+        ui.expect("Tab: preview")
+        ui.expect("alpha")
+        ui.send(b"j\t")
+        ui.expect("preview: beta")
+        ui.expect("FIXTURE PROMPT")
+        ui.send(b"p")
+        ui.expect("Ctrl+A: apply")
+        ui.send(b"\x1b")
+        ui.expect("Tab: list")
+        ui.send(b"\r")
+        ui.expect("Enter: close dry run")
+        ui.resize(18, 6)
+        ui.expect("Resize or Esc")
+        ui.resize(80, 24)
+        ui.expect("Enter: close dry run")
+        ui.send(b"\r")
+        ui.expect("Dry run complete.")
+        ui.send(b"\x1b")
+        ui.expect("> beta")
+        ui.quit()
+    assert f.rc.read_bytes() == original
+
+
 def failed_refresh_and_legacy_preferences(f):
     f.populate()
     f.fail_catalogue = True
@@ -429,6 +455,7 @@ if __name__ == "__main__":
         stale_review_and_dry_run,
         quit_during_download,
         editor_and_help,
+        compact_preview_and_review,
         failed_refresh_and_legacy_preferences,
         stale_theme_and_hard_revert,
         terminal_setup_failure,

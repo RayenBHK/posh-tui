@@ -1,115 +1,47 @@
-use ratatui::{
-    style::{Color, Modifier, Style},
-    text::{Line, Span, Text},
-    Frame,
-};
+use ratatui::Frame;
 
-pub(crate) fn draw_help(frame: &mut Frame, scroll: &mut u16) {
-    let lines = vec![
-        Line::from(Span::styled(
-            " posh-tui — keybindings",
-            Style::default().add_modifier(Modifier::BOLD),
-        )),
-        Line::from(""),
-        Line::from(vec![
-            Span::styled(" ↑/k  ↓/j   ", Style::default().fg(Color::Yellow)),
-            Span::raw("navigate list"),
-        ]),
-        Line::from(vec![
-            Span::styled(" g / G      ", Style::default().fg(Color::Yellow)),
-            Span::raw("top / bottom"),
-        ]),
-        Line::from(vec![
-            Span::styled(" PgUp/PgDn  ", Style::default().fg(Color::Yellow)),
-            Span::raw("page scroll"),
-        ]),
-        Line::from(""),
-        Line::from(vec![
-            Span::styled(" Space      ", Style::default().fg(Color::Green)),
-            Span::raw("preview theme in pane"),
-        ]),
-        Line::from(vec![
-            Span::styled(" p          ", Style::default().fg(Color::Cyan)),
-            Span::raw("immersive full-screen preview"),
-        ]),
-        Line::from(vec![
-            Span::styled(" Enter      ", Style::default().fg(Color::Green)),
-            Span::raw("review and apply theme"),
-        ]),
-        Line::from(vec![
-            Span::styled(" e          ", Style::default().fg(Color::Cyan)),
-            Span::raw("edit theme in $EDITOR"),
-        ]),
-        Line::from(vec![
-            Span::styled(" u          ", Style::default().fg(Color::Red)),
-            Span::raw("review undo"),
-        ]),
-        Line::from(vec![
-            Span::styled(" U          ", Style::default().fg(Color::Red)),
-            Span::raw("soft revert (remove managed block)"),
-        ]),
-        Line::from(vec![
-            Span::styled(" Ctrl+U     ", Style::default().fg(Color::Red)),
-            Span::raw("hard revert (remove all omp lines)"),
-        ]),
-        Line::from(""),
-        Line::from(vec![
-            Span::styled(" < / >      ", Style::default().fg(Color::Cyan)),
-            Span::raw("scroll preview left / right"),
-        ]),
-        Line::from(vec![
-            Span::styled(" - / =      ", Style::default().fg(Color::Cyan)),
-            Span::raw("zoom out / in"),
-        ]),
-        Line::from(vec![
-            Span::styled(" 0          ", Style::default().fg(Color::Cyan)),
-            Span::raw("reset zoom"),
-        ]),
-        Line::from(""),
-        Line::from(vec![
-            Span::styled(" f          ", Style::default().fg(Color::Cyan)),
-            Span::raw("toggle favourite"),
-        ]),
-        Line::from(vec![
-            Span::styled(" F          ", Style::default().fg(Color::Cyan)),
-            Span::raw("favourites view"),
-        ]),
-        Line::from(vec![
-            Span::styled(" R          ", Style::default().fg(Color::Cyan)),
-            Span::raw("recently viewed"),
-        ]),
-        Line::from(vec![
-            Span::styled(" x          ", Style::default().fg(Color::Cyan)),
-            Span::raw("random theme"),
-        ]),
-        Line::from(vec![
-            Span::styled(" /          ", Style::default().fg(Color::Cyan)),
-            Span::raw("search themes"),
-        ]),
-        Line::from(vec![
-            Span::styled(" r          ", Style::default().fg(Color::Cyan)),
-            Span::raw("refresh theme list from GitHub"),
-        ]),
-        Line::from(vec![
-            Span::styled(" n / N      ", Style::default().fg(Color::DarkGray)),
-            Span::raw("dismiss Nerd Font warning"),
-        ]),
-        Line::from(""),
-        Line::from(vec![
-            Span::styled(" ?          ", Style::default().fg(Color::DarkGray)),
-            Span::raw("toggle help"),
-        ]),
-        Line::from(vec![
-            Span::styled(" q / Ctrl+C ", Style::default().fg(Color::DarkGray)),
-            Span::raw("quit"),
-        ]),
-    ];
+pub(crate) fn draw_help(frame: &mut Frame, scroll: &mut usize) -> usize {
+    let keys = "+ Up/Down, k/j    Select a theme
+ PgUp/PgDn       Move a page
+ g / G           Go to top / bottom
+ /               Search themes (Esc clears the filter)
+ Tab             Switch list and preview in narrow terminals
+ Space           Refresh the selected theme's preview
+ p               Open the immersive preview
+ < / >           Scroll preview left / right
+ - / =           Simulate more / fewer columns
+ 0               Reset simulated columns
+
+ Enter           Review and apply the selected theme
+ e               Edit the selected theme in your editor
+ u / U           Review undo / soft revert
+ Ctrl+U          Review hard revert
+ f / F           Toggle favourite / favourites view
+ R               Show recently viewed themes
+ x               Select a random theme
+ r               Retry or refresh the catalogue
+ n / N           Dismiss the Nerd Font warning
+
+ In immersive preview
+ Enter           Run a simulated command (type help for commands)
+ Ctrl+A          Review the theme
+ Esc             Return to the browser
+
+ In dialogs
+ Up/Down, wheel  Scroll one line
+ PgUp/PgDn       Scroll one page
+ Home/End        Go to the first / last page
+
+ > selected   A applied   F favourite   ! unavailable offline
+ ?               Open or close Help
+ q               Quit from the browser
+ Ctrl+C          Quit from any mode";
 
     super::dialog(
         frame,
         " Help ",
-        Text::from(lines),
-        " Esc: close   ↑↓: scroll",
+        keys.lines(),
+        " Esc: close   Up/Down: scroll",
         scroll,
-    );
+    )
 }

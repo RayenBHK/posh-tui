@@ -46,7 +46,7 @@ impl super::App {
     }
 
     pub fn imm_backspace(&mut self) {
-        self.immersive_state.imm_input.pop();
+        crate::ui::utilities::cells::pop_grapheme(&mut self.immersive_state.imm_input);
     }
     pub fn imm_push(&mut self, c: char) {
         self.immersive_state.imm_input.push(c);

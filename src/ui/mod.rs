@@ -1,6 +1,7 @@
 use crate::app::{App, Mode};
 use ratatui::{
     layout::{Constraint, Direction, Layout},
+    widgets::Paragraph,
     Frame,
 };
 
@@ -13,15 +14,23 @@ pub use utilities::ansi::ansi_to_text;
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
+    app.review_can_confirm = false;
+    if !overlays::has_room(area.width, area.height) {
+        let message = match (&app.review, app.mode) {
+            (crate::app::Review::Committing { .. }, Mode::Review) => "Saving...",
+            (_, Mode::Normal) => "Resize or q",
+            _ => "Resize or Esc",
+        };
+        frame.render_widget(Paragraph::new(message), area);
+        return;
+    }
+
     let outer = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(3),
             Constraint::Min(0),
-            Constraint::Length(
-                1 + u16::from(app.config_warning.is_some())
-                    + u16::from(app.catalogue_notice.is_some()),
-            ),
+            Constraint::Length(components::status_bar::rows(app, area.height)),
         ])
         .split(area);
 
@@ -33,7 +42,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         components::status_bar::draw_statusbar(frame, app, outer[2]);
     }
     match app.mode {
-        Mode::Help => overlays::help::draw_help(frame, &mut app.scroll),
+        Mode::Help => app.dialog_rows = overlays::help::draw_help(frame, &mut app.scroll),
         Mode::Review => overlays::review(frame, app),
         Mode::Message => overlays::message(frame, app),
         _ => {}
@@ -41,40 +50,4 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::core::themes::Theme;
-    use ratatui::{backend::TestBackend, Terminal};
-
-    #[tokio::test]
-    async fn test_ui_snapshot() {
-        let themes = ["theme1.omp.json", "theme2.omp.json"]
-            .iter()
-            .map(|name| Theme::from_filename(name).unwrap())
-            .collect();
-        let root = tempfile::tempdir().unwrap();
-        let mut app = crate::app::fixture_app(&root, themes, Default::default());
-        app.config.hide_font_warning = true;
-
-        let backend = TestBackend::new(80, 24);
-        let mut terminal = Terminal::new(backend).unwrap();
-
-        terminal
-            .draw(|f| {
-                draw(f, &mut app);
-            })
-            .unwrap();
-
-        let buffer = terminal.backend().buffer();
-
-        let mut content = String::new();
-        for y in 0..buffer.area.height {
-            for x in 0..buffer.area.width {
-                content.push_str(buffer.cell((x, y)).unwrap().symbol());
-            }
-            content.push('\n');
-        }
-
-        insta::assert_snapshot!(content);
-    }
-}
+mod tests;

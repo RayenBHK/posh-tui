@@ -1,49 +1,78 @@
 pub mod help;
 
 use crate::app::{App, Review};
+use crate::ui::utilities::cells;
 use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Text};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::Frame;
 
-pub fn dialog(frame: &mut Frame, title: &str, body: Text<'_>, footer: &str, scroll: &mut u16) {
-    let area = frame.area();
-    let margin = if area.width >= 40 && area.height >= 12 {
-        2
-    } else {
-        0
-    };
-    let popup = Rect::new(
-        area.x + margin,
-        area.y + margin,
-        area.width.saturating_sub(2 * margin),
-        area.height.saturating_sub(2 * margin),
-    );
-    frame.render_widget(Clear, popup);
-    let block = Block::default()
+// At the minimum there is room for both review actions, a heading, and
+// several body rows. A smaller viewport cannot confirm a shell change.
+const MIN_WIDTH: u16 = 32;
+const MIN_HEIGHT: u16 = 8;
+
+pub(crate) fn has_room(width: u16, height: u16) -> bool {
+    width >= MIN_WIDTH && height >= MIN_HEIGHT
+}
+
+fn popup(area: Rect) -> Rect {
+    let x = u16::from(area.width >= MIN_WIDTH + 4) * 2;
+    let y = u16::from(area.height >= MIN_HEIGHT + 4) * 2;
+    Rect::new(
+        area.x + x,
+        area.y + y,
+        area.width - 2 * x,
+        area.height - 2 * y,
+    )
+}
+
+fn dialog<'a>(
+    frame: &mut Frame,
+    title: &str,
+    body: impl IntoIterator<Item = &'a str>,
+    actions: &str,
+    scroll: &mut usize,
+) -> usize {
+    let popup = popup(frame.area());
+    let mut block = Block::default()
         .borders(Borders::ALL)
-        .title(title.to_owned());
+        .title(cells::prefix(title, usize::from(popup.width - 2)));
     let inner = block.inner(popup);
-    frame.render_widget(block, popup);
-    if inner.is_empty() {
-        return;
+    let body_height = inner.height - u16::from(!actions.is_empty());
+    let page = usize::from(body_height);
+    let rows: Vec<&str> = body
+        .into_iter()
+        .flat_map(|line| cells::wrap(line, usize::from(inner.width)))
+        .collect();
+    let max = rows.len().saturating_sub(page);
+    *scroll = (*scroll).min(max);
+    let end = (*scroll + page).min(rows.len());
+    if max > 0 {
+        block = block.title_bottom(
+            Line::raw(format!(" {}-{end}/{} ", *scroll + 1, rows.len())).right_aligned(),
+        );
     }
-    let body_area = Rect::new(
-        inner.x,
-        inner.y,
-        inner.width,
-        inner.height.saturating_sub(1),
-    );
-    let p = Paragraph::new(body).wrap(Wrap { trim: false });
-    let max = p
-        .line_count(body_area.width)
-        .saturating_sub(usize::from(body_area.height));
-    *scroll = (*scroll).min(u16::try_from(max).unwrap_or(u16::MAX));
-    frame.render_widget(p.scroll((*scroll, 0)), body_area);
+    frame.render_widget(Clear, popup);
+    frame.render_widget(block, popup);
     frame.render_widget(
-        Paragraph::new(footer),
-        Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1),
+        Paragraph::new(Text::from(
+            rows[*scroll..end]
+                .iter()
+                .copied()
+                .map(Line::raw)
+                .collect::<Vec<_>>(),
+        )),
+        Rect::new(inner.x, inner.y, inner.width, body_height),
     );
+    if !actions.is_empty() {
+        frame.render_widget(
+            Paragraph::new(actions).style(Style::default().add_modifier(Modifier::BOLD)),
+            Rect::new(inner.x, inner.y + body_height, inner.width, 1),
+        );
+    }
+    page
 }
 
 fn safe(text: &str) -> String {
@@ -53,29 +82,19 @@ fn safe(text: &str) -> String {
 }
 
 pub fn review(frame: &mut Frame, app: &mut App) {
-    app.review_can_confirm = frame.area().width >= 33 && frame.area().height >= 8;
-    let footer = if app.review_can_confirm {
-        if app.dry_run {
-            " Enter: close dry run   Esc: cancel"
-        } else {
-            " Enter: confirm   Esc: cancel   ↑↓: diff"
-        }
-    } else {
-        " Resize or Esc"
-    };
-    match &app.review {
-        Review::Idle => {}
+    app.dialog_rows = match &app.review {
+        Review::Idle => 0,
         Review::Preparing { label, .. } => dialog(
             frame,
             label,
-            Text::raw("Preparing the shell change…"),
+            ["Preparing the shell change…"],
             " Esc: cancel",
             &mut app.scroll,
         ),
         Review::Committing { label, .. } => dialog(
             frame,
             label,
-            Text::raw("Saving the reviewed shell change…"),
+            ["Saving the reviewed shell change…"],
             "",
             &mut app.scroll,
         ),
@@ -86,28 +105,38 @@ pub fn review(frame: &mut Frame, app: &mut App) {
             } else {
                 format!(" {} ", plan.label)
             };
-            let path = safe(&plan.target.resolved.display().to_string());
-            let heading = format!(" {} · {}", review.shell, path);
-            let mut lines = vec![Line::from(heading)];
-            if plan.target.logical != plan.target.resolved {
-                lines.push(Line::from(format!(
-                    " Linked from {}",
-                    safe(&plan.target.logical.display().to_string())
-                )));
-            }
-            lines.push(Line::from(if app.dry_run {
+            let heading = format!(" {} · {}", review.shell, plan.target.resolved.display());
+            let link = (plan.target.logical != plan.target.resolved)
+                .then(|| format!(" Linked from {}", plan.target.logical.display()));
+            let summary = if app.dry_run {
                 " Simulation only"
             } else {
                 " Previous state is kept in shell recovery history."
-            }));
-            if let Some(notice) = &plan.notice {
-                lines.push(Line::from(safe(notice)));
-            }
-            lines.push(Line::from(""));
-            lines.extend(review.details.lines().map(Line::from));
-            dialog(frame, &title, Text::from(lines), footer, &mut app.scroll);
+            };
+            let heading = safe(&heading);
+            let link = link.as_deref().map(safe);
+            let notice = plan.notice.as_deref().map(safe);
+            let body = heading
+                .lines()
+                .chain(link.iter().flat_map(|text| text.lines()))
+                .chain([summary])
+                .chain(notice.iter().flat_map(|text| text.lines()))
+                .chain([""])
+                .chain(review.details.lines());
+            let actions = if app.dry_run {
+                let full = " Enter: close dry run   Esc: cancel";
+                if full.len() <= usize::from(popup(frame.area()).width - 2) {
+                    full
+                } else {
+                    " Enter: close   Esc: cancel"
+                }
+            } else {
+                " Enter: confirm   Esc: cancel"
+            };
+            app.review_can_confirm = true;
+            dialog(frame, &title, body, actions, &mut app.scroll)
         }
-    }
+    };
 }
 
 pub fn message(frame: &mut Frame, app: &mut App) {
@@ -116,11 +145,12 @@ pub fn message(frame: &mut Frame, app: &mut App) {
     } else {
         " Result "
     };
-    dialog(
+    let message = safe(&app.message);
+    app.dialog_rows = dialog(
         frame,
         title,
-        Text::raw(safe(&app.message)),
-        " Esc: close   ↑↓: scroll",
+        message.lines(),
+        " Esc: close   Up/Down: scroll",
         &mut app.scroll,
     );
 }

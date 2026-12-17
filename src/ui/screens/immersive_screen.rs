@@ -1,5 +1,6 @@
 use crate::app::ImmKind;
 use crate::ui::utilities::ansi::ansi_to_text;
+use crate::ui::utilities::cells;
 use ratatui::{
     layout::Rect,
     style::{Color, Style},
@@ -26,32 +27,18 @@ pub(crate) fn draw_immersive(frame: &mut Frame, app: &mut crate::app::App) {
         .map(|t| t.name.clone())
         .unwrap_or_else(|| "unknown".to_string());
 
-    let hint = Line::from(vec![
-        Span::styled(
-            " immersive — ",
-            Style::default().fg(Color::DarkGray).bg(Color::Black),
-        ),
-        Span::styled(
-            &*theme_name,
-            Style::default().fg(Color::Green).bg(Color::Black),
-        ),
-        Span::styled(
-            "   Esc: back",
-            Style::default().fg(Color::DarkGray).bg(Color::Black),
-        ),
-        Span::styled(
-            "   Ctrl+A: apply",
-            Style::default().fg(Color::Yellow).bg(Color::Black),
-        ),
-        Span::styled(
-            "   Enter: run command",
-            Style::default().fg(Color::DarkGray).bg(Color::Black),
-        ),
-        Span::styled(
-            "   type 'help' for commands",
-            Style::default().fg(Color::DarkGray).bg(Color::Black),
-        ),
+    let actions = " Esc: back  Ctrl+A: apply  ";
+    let columns = usize::from(area.width);
+    let name = cells::prefix(&theme_name, columns.saturating_sub(cells::width(actions)));
+    let hint_suffix = "  Enter: run  help: commands";
+    let mut hint = Line::from(vec![
+        Span::styled(actions, Style::default().fg(Color::Yellow)),
+        Span::styled(name, Style::default().fg(Color::Green)),
     ]);
+    if hint.width() + hint_suffix.len() <= columns {
+        hint.spans
+            .push(Span::styled(hint_suffix, Style::default().fg(Color::Gray)));
+    }
     let hint_area = Rect {
         x: area.x,
         y: area.y,
@@ -82,7 +69,12 @@ pub(crate) fn draw_immersive(frame: &mut Frame, app: &mut crate::app::App) {
     } else {
         " "
     };
-    let input_line = format!("❯ {}{}", app.immersive_state.imm_input, cursor_char);
+    let prompt = "> ";
+    let input = cells::suffix(
+        &app.immersive_state.imm_input,
+        columns.saturating_sub(cells::width(prompt) + cells::width(cursor_char)),
+    );
+    let input_line = format!("{prompt}{input}{cursor_char}");
     let input_area = Rect {
         x: area.x,
         y: area.y + area.height.saturating_sub(1),
@@ -130,7 +122,7 @@ pub(crate) fn draw_immersive(frame: &mut Frame, app: &mut crate::app::App) {
             ImmKind::Input => {
                 // show what was typed, indented with a dim arrow
                 all_lines.push(Line::from(vec![
-                    Span::styled("❯ ", Style::default().fg(Color::Green).bg(Color::Black)),
+                    Span::styled("> ", Style::default().fg(Color::Green).bg(Color::Black)),
                     Span::styled(
                         entry.content.clone(),
                         Style::default().fg(Color::White).bg(Color::Black),
@@ -165,7 +157,11 @@ pub(crate) fn draw_immersive(frame: &mut Frame, app: &mut crate::app::App) {
     // always scroll to show latest lines — like a real terminal
     let visible_h = history_area.height as usize;
     let skip = all_lines.len().saturating_sub(visible_h);
-    let visible: Vec<Line<'static>> = all_lines.into_iter().skip(skip).collect();
+    let visible: Vec<Line<'static>> = all_lines
+        .iter()
+        .skip(skip)
+        .map(|line| cells::window(line, 0, columns))
+        .collect();
 
     frame.render_widget(
         Paragraph::new(Text::from(visible))

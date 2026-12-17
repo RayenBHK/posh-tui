@@ -12,7 +12,7 @@ use clap_complete::{generate, Shell as CompletionShell};
 use core::config::Config;
 use core::shell::Shell;
 use core::themes::ThemeClient;
-use crossterm::event::{self, Event};
+use crossterm::event::{self, Event, KeyCode};
 use ratatui::{backend::CrosstermBackend, Terminal};
 use std::{io, path::PathBuf, time::Duration};
 
@@ -134,15 +134,10 @@ async fn run_app(
             }
         }
         let size = term.size()?;
-        let pane = ui::screens::main_screen::panes(ratatui::layout::Rect::new(
-            0,
-            0,
+        app.update_dimensions(
             size.width,
-            size.height,
-        ))[1]
-            .width
-            .saturating_sub(2);
-        app.update_dimensions(size.width, pane);
+            ui::screens::main_screen::preview_width(size.width),
+        );
         app.poll_preview().await;
         app.tick();
         term.draw(|frame| ui::draw(frame, app))?;
@@ -154,7 +149,13 @@ async fn run_app(
             continue;
         }
         match event::read()? {
-            Event::Key(key) => input::handle_key_event(app, key),
+            Event::Key(key) => {
+                if app.review_can_confirm && key.code == KeyCode::Enter {
+                    let size = term.size()?;
+                    app.review_can_confirm = ui::overlays::has_room(size.width, size.height);
+                }
+                input::handle_key_event(app, key);
+            }
             Event::Mouse(mouse) => input::handle_mouse(app, mouse),
             Event::Resize(..) => term.autoresize()?,
             _ => {}

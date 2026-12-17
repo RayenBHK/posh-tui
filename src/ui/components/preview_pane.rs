@@ -1,105 +1,79 @@
+use crate::app::{App, PreviewStatus};
+use crate::ui::utilities::cells;
 use ratatui::{
     layout::Rect,
     style::{Color, Style},
-    text::{Line, Span, Text},
+    text::{Line, Text},
     widgets::{Block, Borders, Paragraph, Wrap},
     Frame,
 };
 
-pub(crate) fn draw_preview(frame: &mut Frame, app: &crate::app::App, area: Rect) {
-    let theme_name = app
+pub(crate) fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
+    let title = app
         .selected_theme()
-        .map(|t| format!(" preview — {} ", t.name))
-        .unwrap_or(" preview ".to_string());
-
-    let zoom_label = if (app.config.zoom_factor - 1.0).abs() < 0.01 {
-        String::new()
-    } else {
-        format!(" zoom {:.0}% ", (100.0 / app.config.zoom_factor) as u16)
-    };
-
-    let block = Block::default().borders(Borders::ALL).title(format!(
-        "{theme_name}{zoom_label}{}",
-        match &app.preview_state.status {
-            crate::app::PreviewStatus::Ready { fallback: true, .. } => " Bash fallback ",
-            _ => "",
-        }
-    ));
+        .map(|theme| format!(" preview: {} ", theme.name))
+        .unwrap_or_else(|| " preview ".to_owned());
+    let mut block = Block::default().borders(Borders::ALL);
     let inner = block.inner(area);
-    frame.render_widget(block, area);
+    let columns = usize::from(inner.width);
+    block = block.title(cells::prefix(&title, columns));
 
-    let offset = app.preview_state.scroll_offset as usize;
-    let text = match &app.preview_state.status {
-        crate::app::PreviewStatus::Idle => {
-            frame.render_widget(Paragraph::new("  Space: preview  ·  p: immersive"), inner);
-            return;
-        }
-        crate::app::PreviewStatus::Loading => {
-            frame.render_widget(Paragraph::new("  loading…"), inner);
-            return;
-        }
-        crate::app::PreviewStatus::Failed(error) => {
-            frame.render_widget(
-                Paragraph::new(error.as_str())
-                    .style(Style::default().fg(Color::Red))
-                    .wrap(Wrap { trim: false }),
-                inner,
-            );
-            return;
-        }
-        crate::app::PreviewStatus::Ready { text, revision, .. } => {
+    let mut position = String::new();
+    let mut display = format!(" {} simulated cols ", app.preview_columns());
+    if !matches!(app.preview_state.status, PreviewStatus::Ready { .. }) {
+        app.preview_state.scroll_offset = 0;
+    }
+    let content = match &app.preview_state.status {
+        PreviewStatus::Ready {
+            text,
+            revision,
+            fallback,
+            ..
+        } => {
             debug_assert_eq!(revision.len(), 64);
-            text.clone()
-        }
-    };
-
-    // scroll by skipping N chars worth of spans per line — preserves styling
-    let scrolled: Vec<Line> = text
-        .lines
-        .into_iter()
-        .map(|line| {
-            let mut remaining_skip = offset;
-            let mut new_spans: Vec<Span<'static>> = Vec::new();
-
-            for span in line.spans {
-                let content = span.content.to_string();
-                let char_count = content.chars().count();
-
-                if remaining_skip >= char_count {
-                    // skip entire span
-                    remaining_skip -= char_count;
-                } else if remaining_skip > 0 {
-                    // partial skip — take chars after the offset
-                    let visible: String = content.chars().skip(remaining_skip).collect();
-                    remaining_skip = 0;
-                    if !visible.is_empty() {
-                        new_spans.push(Span::styled(visible, span.style));
-                    }
-                } else {
-                    // no skip needed — take whole span
-                    new_spans.push(Span::styled(content, span.style));
+            let visible = text.lines.iter().take(usize::from(inner.height));
+            let total = visible.clone().map(cells::line_width).max().unwrap_or(0);
+            let offset = app
+                .preview_state
+                .scroll_offset
+                .min(total.saturating_sub(columns));
+            app.preview_state.scroll_offset = offset;
+            if total > columns {
+                position = format!(" {}-{}/{total} ", offset + 1, offset + columns);
+            }
+            if *fallback {
+                display.push_str("Bash fallback ");
+                if cells::width(&display) + cells::width(&position) > columns {
+                    display = " Bash fallback ".to_owned();
                 }
             }
-
-            Line::from(new_spans)
-        })
-        .collect();
-
-    let para = Paragraph::new(Text::from(scrolled)).wrap(Wrap { trim: false });
-    frame.render_widget(para, inner);
-
-    // scroll position indicator
-    if offset > 0 {
-        let label = format!(" ◀ +{offset} ");
-        let ind_area = Rect {
-            x: inner.x,
-            y: inner.y,
-            width: (label.len() as u16).min(inner.width),
-            height: 1,
-        };
-        frame.render_widget(
-            Paragraph::new(label).style(Style::default().fg(Color::DarkGray)),
-            ind_area,
-        );
+            Paragraph::new(Text::from(
+                visible
+                    .map(|line| cells::window(line, offset, columns))
+                    .collect::<Vec<_>>(),
+            ))
+        }
+        PreviewStatus::Idle => {
+            let message = match app.selected_theme() {
+                None => "No theme selected",
+                Some(theme) if app.offline && !app.local_themes.contains(&theme.id()) => {
+                    "Theme file unavailable offline. Press r to retry."
+                }
+                Some(_) => "Space: preview  p: immersive",
+            };
+            Paragraph::new(message).wrap(Wrap { trim: true })
+        }
+        PreviewStatus::Loading => Paragraph::new("Loading preview…"),
+        PreviewStatus::Failed(error) => Paragraph::new(error.as_str())
+            .style(Style::default().fg(Color::Red))
+            .wrap(Wrap { trim: false }),
+    };
+    if cells::width(&display) + cells::width(&position) <= columns {
+        block = block.title_bottom(display);
     }
+    if !position.is_empty() {
+        block = block.title_bottom(Line::raw(position).right_aligned());
+    }
+    frame.render_widget(block, area);
+    frame.render_widget(content, inner);
 }

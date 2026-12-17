@@ -1,5 +1,6 @@
 use crate::app::{App, Mode, View};
 use crate::core::shell_plan::Operation;
+use crate::ui::screens::main_screen::is_single_pane;
 use crossterm::event::{KeyCode, KeyModifiers};
 
 pub(super) fn handle_normal(app: &mut App, key: KeyCode, mods: KeyModifiers) {
@@ -34,7 +35,18 @@ pub(super) fn handle_normal(app: &mut App, key: KeyCode, mods: KeyModifiers) {
             app.config.hide_font_warning = true;
             app.save_config();
         }
-        KeyCode::Char(' ') => app.schedule_preview(true, true),
+        KeyCode::Tab if is_single_pane(app.preview_state.terminal_width) => {
+            app.compact_preview = !app.compact_preview;
+        }
+        KeyCode::Esc if is_single_pane(app.preview_state.terminal_width) => {
+            app.compact_preview = false;
+        }
+        KeyCode::Char(' ') => {
+            if is_single_pane(app.preview_state.terminal_width) {
+                app.compact_preview = true;
+            }
+            app.schedule_preview(true, true);
+        }
         KeyCode::Char('p') => app.switch_immersive(true),
         KeyCode::Char('e') => app.prepare_editor(),
         KeyCode::Enter => app.prepare_review(Operation::Apply),

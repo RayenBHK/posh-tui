@@ -10,7 +10,7 @@ pub(super) fn handle_search(app: &mut App, key: KeyCode) {
         KeyCode::Enter => app.mode = Mode::Normal,
         KeyCode::Backspace => {
             let mut query = app.search_state.search_query.clone();
-            query.pop();
+            crate::ui::utilities::cells::pop_grapheme(&mut query);
             app.apply_search(query);
         }
         KeyCode::Char(c) => {

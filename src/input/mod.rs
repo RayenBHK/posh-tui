@@ -43,7 +43,7 @@ pub(super) fn handle_mouse(app: &mut App, mouse: MouseEvent) {
     match app.mode {
         Mode::Normal | Mode::Search => app.move_by(offset),
         Mode::Review | Mode::Help | Mode::Message => {
-            app.scroll = app.scroll.saturating_add_signed(offset as i16)
+            app.scroll = app.scroll.saturating_add_signed(offset)
         }
         Mode::Immersive => {}
     }
